@@ -73,6 +73,11 @@ claude-yolo run -- "review this PR"
 claude-yolo run -- --model opus -p "one-shot query"
 ```
 
+Use Claude's model aliases (such as `opus`, `sonnet`, or `haiku`) rather than
+versioned model IDs to follow the current model in that family. The wrapper
+forwards model arguments unchanged; model settings copied from the host are
+not rewritten.
+
 ### Choosing the workspace folder
 
 By default, the folder mounted as `/workspace` is this script's own parent
@@ -230,7 +235,8 @@ even for a fresh container with no host `~/.claude` at all.
 
 ## Built-in tooling
 
-Baked into the image, on top of a pinned version of Claude Code itself:
+Baked into the image, alongside the Claude Code version fetched at the last
+`claude-yolo rebuild`:
 
 - **OpenSpec CLI** (`openspec`) — globally installed, so `openspec init`
   works in any mounted project, independent of anything baked into
