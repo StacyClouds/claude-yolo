@@ -63,4 +63,4 @@
 
 ## 8. Manual check
 
-- [ ] 8.1 After an image rebuild, Stace checks one real delegation in a sandbox session: the agent runs on Haiku, the brief is short and the reply fits the limit. Compare its token use with the `d397c6f5` figures in the proposal.
+- [x] 8.1 After an image rebuild, Stace checks one real delegation in a sandbox session: the agent runs on Haiku, the brief is short and the reply fits the limit. Compare its token use with the `d397c6f5` figures in the proposal.
