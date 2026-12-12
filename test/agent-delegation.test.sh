@@ -52,6 +52,8 @@ if [ -f "$AGENTS/chunk-builder.md" ]; then
     check "chunk-builder: one behaviour per call" grep -qi 'one behaviour' "$AGENTS/chunk-builder.md"
     check "chunk-builder: failing test first" grep -qi 'failing test first' "$AGENTS/chunk-builder.md"
     check "chunk-builder: stops with too big" grep -q '`too big`' "$AGENTS/chunk-builder.md"
+    check "chunk-builder: one behaviour may touch the files it needs" grep -qi 'may touch the files it needs' "$AGENTS/chunk-builder.md"
+    check "chunk-builder: not limited to one file and its test" sh -c "! grep -qi 'one file and its test' '$AGENTS/chunk-builder.md'"
 fi
 if [ -f "$AGENTS/command-runner.md" ]; then
     check "command-runner: reply limit of 5 lines" grep -qi 'at most 5 lines' "$AGENTS/command-runner.md"
@@ -77,7 +79,13 @@ if [ -f "$RULE" ]; then
     check "rule file: never Opus for sub-agents" grep -qi 'never use opus' "$RULE"
     check "rule file: mentions /clear" grep -q '/clear' "$RULE"
     check "rule file: mentions SendMessage" grep -q 'SendMessage' "$RULE"
-    check "rule file: per-spawn cost" grep -q '23k' "$RULE"
+    check "rule file: too big means split or chunk-builder on sonnet" grep -qi 'after `too big`, either split the chunk or send it to `chunk-builder` with `model: sonnet`' "$RULE"
+    check "rule file: never build with general-purpose" grep -qi 'never send building work to `general-purpose`' "$RULE"
+    check "rule file: never tell an agent not to split" grep -qi 'never tell an agent not to split' "$RULE"
+    check "rule file: one behaviour per brief" grep -qi 'one behaviour per `chunk-builder` brief' "$RULE"
+    check "rule file: baked agent start cost" grep -q '14k' "$RULE"
+    check "rule file: general-purpose start cost" grep -q '36k' "$RULE"
+    check "rule file: chunk not limited to one file and its test" sh -c "! grep -qi 'one file and its test' '$RULE'"
     check "rule file: file-disjoint parallel work" grep -qi 'file-disjoint' "$RULE"
 fi
 check "Dockerfile copies rules/ to /opt/rules" grep -qE '^COPY .* rules/? /opt/rules/?$' "$DOCKERFILE"

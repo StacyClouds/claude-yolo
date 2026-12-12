@@ -284,6 +284,45 @@ RUN case "$(dpkg --print-architecture)" in \
         "https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/hadolint-linux-${HADOLINT_ARCH}" \
     && chmod +x /usr/local/bin/hadolint
 
+# Go: always the newest stable release at build time. The ADD is re-fetched on
+# every build, so a new release reruns the install below.
+ADD https://go.dev/VERSION?m=text /tmp/go-version
+RUN curl -fsSL "https://go.dev/dl/$(head -n1 /tmp/go-version).linux-$(dpkg --print-architecture).tar.gz" \
+        | tar -C /usr/local -xz
+# /home/node/go/bin: where the node user's own `go install` puts binaries.
+ENV PATH="${PATH}:/usr/local/go/bin:/home/node/go/bin"
+# Language server, debugger and linter. HOME and GOPATH point at /tmp so this
+# root-run step leaves no root-owned folders under /home/node.
+RUN export HOME=/tmp/go-build GOPATH=/tmp/go-build/path GOBIN=/usr/local/bin \
+    && go install golang.org/x/tools/gopls@latest \
+    && go install github.com/go-delve/delve/cmd/dlv@latest \
+    && go install github.com/go-gremlins/gremlins/cmd/gremlins@latest \
+    && curl -fsSL https://raw.githubusercontent.com/golangci/golangci-lint/HEAD/install.sh \
+        | sh -s -- -b /usr/local/bin \
+    && chmod -R u+w /tmp/go-build \
+    && rm -rf /tmp/go-build /tmp/go-version
+
+# C compiler for cgo (`go test -race`) and Python packages built from source.
+# Python: pip and venv for system python3, and ruff (lint and format). Kept
+# under /opt so the claude-yolo-home volume can't shadow it.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential python3-pip python3-venv \
+    && rm -rf /var/lib/apt/lists/* \
+    && UV_CACHE_DIR=/tmp/uv-cache UV_TOOL_DIR=/opt/python-tools UV_TOOL_BIN_DIR=/usr/local/bin \
+        uv tool install ruff \
+    && rm -rf /tmp/uv-cache
+
+# mutmut (Python mutation testing) imports the project's own code and tests, so
+# an isolated tool install can't see their dependencies. This wrapper adds it to
+# the project's environment for the run instead.
+RUN printf '#!/bin/sh\nexec uv run --with mutmut mutmut "$@"\n' > /usr/local/bin/mutmut \
+    && chmod +x /usr/local/bin/mutmut
+
+# Svelte: the framework itself is a per-project dependency; these are the
+# package manager and editor support around it.
+RUN npm install -g pnpm typescript svelte-language-server \
+    && chown -R node:node "$(npm config get prefix)"
+
 # Bake OpenSpec's Claude Code integration — the `opsx:*` commands
 # (.claude/commands/opsx) and openspec-* skills (.claude/skills) — into
 # /opt, NOT into /home/node/.claude directly. /home/node is the

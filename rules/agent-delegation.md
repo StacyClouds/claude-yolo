@@ -3,7 +3,7 @@
 Agents must save tokens, not cost them.
 
 ## Cost
-- Each agent turn re-reads the agent's whole context. Each spawn starts at about 23k tokens before it does anything.
+- Each agent turn re-reads the agent's whole context. A baked agent starts at about 14k tokens and a `general-purpose` agent at about 36k, before doing anything.
 - Agent cost is roughly turns × context. Inline cost is roughly tool calls × main context.
 
 ## Inline or delegate
@@ -11,9 +11,10 @@ Agents must save tokens, not cost them.
 - **Delegate:** the work needs many turns, or produces large output (builds, test runs, mutation runs) that would otherwise stay in the main context.
 
 ## Chunk size
-- `chunk-builder` gets one behaviour, or one file and its test, per call. The target is about 15 turns.
+- One behaviour per `chunk-builder` brief, with the files it needs. The target is about 15 turns.
 - Split the work by what each piece needs to know, not by app or stage. Several tiny calls beat one huge one.
-- If a builder replies `too big`, split the chunk as it suggests.
+- After `too big`, either split the chunk or send it to `chunk-builder` with `model: sonnet`.
+- Never send building work to `general-purpose`, and never tell an agent not to split.
 
 ## Briefs
 - The main thread is the facilitator. It reads the docs and extracts the facts into the brief: names, paths, signatures, ports, commands, and the exact rules this chunk must meet.
@@ -22,7 +23,7 @@ Agents must save tokens, not cost them.
 
 ## Models
 - Do not pass `model` by default. The baked agents and the image default run on Haiku.
-- Pass `model: sonnet` only after a Haiku attempt failed, or when the chunk needs design judgement.
+- Pass `model: sonnet` only after a Haiku attempt failed or replied `too big`, or when the chunk needs design judgement.
 - Never use Opus for a sub-agent.
 
 ## Replies

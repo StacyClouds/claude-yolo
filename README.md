@@ -264,6 +264,14 @@ Baked into the image, on top of a pinned version of Claude Code itself:
 - **.NET SDKs 8, 9, 10, and the latest 11 preview**, plus `dotnet-stryker`
   (mutation testing) as a global `dotnet` tool — usable by the unprivileged
   `node` user the container runs as.
+- **Go** (latest stable at build time), with `gopls`, `dlv`, `golangci-lint` and `gremlins`
+  (mutation testing).
+- **Python tools** — `pip`, `venv`, `ruff` and `mutmut` (mutation testing), alongside
+  `python3` and `uv`.
+- **`build-essential`** — C compiler and `make`, for `go test -race` and
+  Python packages built from source.
+- **Svelte tools** — `pnpm`, `typescript` and `svelte-language-server` on
+  Node 22. Svelte itself is a dependency of each project.
 - **Hadolint** (Dockerfile linter) on the `PATH`, pinned via
   `HADOLINT_VERSION` in the Dockerfile.
 - **The Aspire CLI** (`aspire`, pinned via `ASPIRE_CLI_VERSION` in the
@@ -284,9 +292,9 @@ Baked into the image, on top of a pinned version of Claude Code itself:
 - **A writable npm global prefix** — `npm install -g` works at runtime as
   the `node` user, not just during the image build.
 - **Token-saving sub-agents.** Delegating to sub-agents should save tokens,
-  not burn them. Four pieces are baked in for that:
+  not burn them. Five things do that:
   - Three agents in `agents/`:
-    - `chunk-builder` builds one behaviour with TDD.
+    - `chunk-builder` builds one behaviour, with the files it needs, using TDD.
     - `chunk-reviewer` reviews one file or diff and cannot edit anything.
     - `command-runner` runs a build or test command and returns a few lines
       instead of the log.
@@ -304,6 +312,10 @@ Baked into the image, on top of a pinned version of Claude Code itself:
   `~/.claude/agents` and `~/.claude/rules` on every start, replacing older
   copies, so edits take effect after a rebuild. A file of the same name in
   your host's `~/.claude/agents` or `~/.claude/rules` wins.
+  - context-mode, if you have that plugin, normally adds its own
+    instructions to every sub-agent's brief. The container's copy has that one
+    hook removed on every start; its other hooks, and your host's copy, are
+    left alone.
   - `CLAUDE_CODE_SUBAGENT_MODEL=haiku`: any sub-agent spawned without a
     model runs on Haiku. A per-call `model` still overrides it.
   - `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=25`: the main thread compacts at about

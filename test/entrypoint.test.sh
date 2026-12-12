@@ -326,5 +326,68 @@ if run_entrypoint; then
     if jq -e '(.permissions.deny // []) | index("Bash(rm -rf *)")' "$LOCAL/settings.json" >/dev/null; then pass; else fail "$CURRENT: unrelated deny rule must stay"; fi
 fi
 
+
+# --- Host hooks (openspec/changes/rewrite-host-hook-paths) ---
+CURRENT="host hook paths"
+new_sandbox hooks
+mkdir -p "$HOST/hooks"
+echo '// hook' > "$HOST/hooks/heal.mjs"
+jq -n '{hooks:{SessionStart:[{hooks:[
+    {type:"command", command:"\"/Users/someone/.claude/hooks/heal.mjs\""},
+    {type:"command", command:"node /home/other/.claude/hooks/heal.mjs"},
+    {type:"command", command:"/Users/someone/project/.claude/hooks/keep.sh"}]}]}}' > "$HOST/settings.json"
+if run_entrypoint; then
+    got="$(jq -r '.hooks.SessionStart[0].hooks[].command' "$LOCAL/settings.json")"
+    want="\"$LOCAL/hooks/heal.mjs\"
+node $LOCAL/hooks/heal.mjs
+/Users/someone/project/.claude/hooks/keep.sh"
+    if [ "$got" = "$want" ]; then pass; else fail "$CURRENT: expected '$want', got '$got'"; fi
+    expect_file_content "$LOCAL/hooks/heal.mjs" '// hook' "host hooks folder must be synced"
+fi
+
+# --- context-mode's brief rewriting (openspec/changes/tighten-agent-delegation) ---
+# write_hooks <file>: a plugin hook file with Agent, Bash and Read entries
+write_hooks() {
+    mkdir -p "$(dirname "$1")"
+    jq -n '{hooks:{PreToolUse:[{matcher:"Agent"},{matcher:"Bash"},{matcher:"Read"}],Stop:[{matcher:""}]}}' > "$1"
+}
+matchers() {
+    jq -r '[.hooks.PreToolUse[].matcher] | join(",")' "$1"
+}
+CACHE_HOOKS=plugins/cache/context-mode/context-mode/1.0.0/hooks/hooks.json
+MARKET_HOOKS=plugins/marketplaces/context-mode/hooks/hooks.json
+OTHER_HOOKS=plugins/cache/other/other/1.0.0/hooks/hooks.json
+
+CURRENT="context-mode Agent hook removed"
+new_sandbox ctxhook
+for f in "$CACHE_HOOKS" "$MARKET_HOOKS" "$OTHER_HOOKS"; do write_hooks "$HOST/$f"; done
+if run_entrypoint; then
+    for f in "$CACHE_HOOKS" "$MARKET_HOOKS"; do
+        got="$(matchers "$LOCAL/$f")"
+        if [ "$got" = "Bash,Read" ]; then pass; else fail "$CURRENT: $f has '$got'"; fi
+        got="$(jq '.hooks.Stop | length' "$LOCAL/$f")"
+        if [ "$got" = 1 ]; then pass; else fail "$CURRENT: $f lost its other hooks"; fi
+        got="$(matchers "$HOST/$f")"
+        if [ "$got" = "Agent,Bash,Read" ]; then pass; else fail "$CURRENT: host $f changed to '$got'"; fi
+    done
+    got="$(matchers "$LOCAL/$OTHER_HOOKS")"
+    if [ "$got" = "Agent,Bash,Read" ]; then pass; else fail "$CURRENT: another plugin's hooks changed to '$got'"; fi
+fi
+
+CURRENT="context-mode not installed"
+new_sandbox ctxnone
+if run_entrypoint; then pass; fi
+
+CURRENT="unreadable context-mode hook file"
+new_sandbox ctxbad
+mkdir -p "$(dirname "$HOST/$CACHE_HOOKS")"
+echo 'not json' > "$HOST/$CACHE_HOOKS"
+write_hooks "$HOST/$MARKET_HOOKS"
+if run_entrypoint; then
+    expect_file_content "$LOCAL/$CACHE_HOOKS" 'not json' "unreadable file must be left as it was"
+    got="$(matchers "$LOCAL/$MARKET_HOOKS")"
+    if [ "$got" = "Bash,Read" ]; then pass; else fail "$CURRENT: readable copy not patched, got '$got'"; fi
+fi
+
 echo "$PASS_COUNT passed, $FAIL_COUNT failed"
 [ "$FAIL_COUNT" -eq 0 ]

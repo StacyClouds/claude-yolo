@@ -67,7 +67,7 @@ mv "$CLAUDE_JSON.tmp" "$CLAUDE_JSON"
 # restart even though the plugin's own files (now handled by the merge
 # below) persist — add the plugin to the host's own settings.json if you
 # want it to stay enabled by default too.
-DIR_ITEMS="agents commands skills plugins rules workflows"
+DIR_ITEMS="agents commands skills plugins rules workflows hooks"
 FILE_ITEMS="CLAUDE.md settings.json settings.local.json keybindings.json"
 
 if [ -d "$HOST_CLAUDE" ]; then
@@ -119,6 +119,19 @@ if [ -d "$HOST_CLAUDE" ]; then
             mv "$path.tmp" "$path"
         fi
     done
+
+    # Hook commands in the host's settings carry host paths such as
+    # /Users/<name>/.claude/hooks/..., which don't exist here. Point them at
+    # the container's copy.
+    for f in settings.json settings.local.json; do
+        path="$LOCAL_CLAUDE/$f"
+        if [ -f "$path" ]; then
+            jq --arg dir "$LOCAL_CLAUDE/" \
+                'if .hooks then .hooks |= walk(if type == "string" then gsub("(/Users|/home)/[^/\"]+/\\.claude/"; $dir) else . end) else . end' \
+                "$path" > "$path.tmp"
+            mv "$path.tmp" "$path"
+        fi
+    done
 fi
 
 # Status line script: always the one baked into the image. The host's own
@@ -155,6 +168,17 @@ mv "$LOCAL_CLAUDE/settings.json.tmp" "$LOCAL_CLAUDE/settings.json"
 jq '.statusLine = {type: "command", command: "bash ~/.claude/statusline-command.sh", padding: 0}' \
     "$LOCAL_CLAUDE/settings.json" > "$LOCAL_CLAUDE/settings.json.tmp"
 mv "$LOCAL_CLAUDE/settings.json.tmp" "$LOCAL_CLAUDE/settings.json"
+
+# context-mode hooks the Agent tool only to append its own instructions to
+# every sub-agent's brief, and has no setting to turn that off. Drop that one
+# entry from the container's copies; its other hooks stay. Its repair and
+# upgrade steps can put it back, so this runs on every start.
+find "$LOCAL_CLAUDE/plugins" -path '*context-mode*/hooks/hooks.json' 2>/dev/null | while IFS= read -r f; do
+    if jq -e 'any(.hooks.PreToolUse[]?; .matcher == "Agent")' "$f" >/dev/null 2>&1; then
+        jq '.hooks.PreToolUse |= map(select(.matcher != "Agent"))' "$f" > "$f.tmp"
+        mv "$f.tmp" "$f"
+    fi
+done
 
 # The serena plugin's own .mcp.json (synced from the host's ~/.claude above,
 # or from a fresh marketplace install inside the container) launches it via
