@@ -27,6 +27,8 @@ HOST_CLAUDE="${CLAUDE_YOLO_HOST_CLAUDE:-/home/node/.claude-host}"
 LOCAL_CLAUDE="${CLAUDE_YOLO_LOCAL_CLAUDE:-/home/node/.claude}"
 CLAUDE_JSON="${CLAUDE_YOLO_CLAUDE_JSON:-/home/node/.claude.json}"
 BAKED_SKILLS="${CLAUDE_YOLO_BAKED_SKILLS:-/opt/skills}"
+BAKED_AGENTS="${CLAUDE_YOLO_BAKED_AGENTS:-/opt/agents}"
+BAKED_RULES="${CLAUDE_YOLO_BAKED_RULES:-/opt/rules}"
 BAKED_STATUSLINE="${CLAUDE_YOLO_BAKED_STATUSLINE:-/opt/statusline}"
 OPENSPEC_BAKED="${CLAUDE_YOLO_OPENSPEC_BAKED:-/opt/openspec-baked}"
 
@@ -225,6 +227,25 @@ backfill() {
 }
 
 backfill "$BAKED_SKILLS" "$LOCAL_CLAUDE/skills"
+
+# Baked sub-agents and the delegation rule file: unlike backfill, these are
+# copied over any earlier copy on every start, so a rebuilt image's edits
+# take effect (~/.claude lives on the persistent claude-yolo-home volume).
+# A same-named file from the host still wins - checked against the host
+# folder, since the local one also holds copies left by older images.
+refresh_unless_host() {
+    src="$1"
+    item="$2"
+    [ -d "$src" ] || return 0
+    mkdir -p "$LOCAL_CLAUDE/$item"
+    for entry in "$src"/*; do
+        [ -e "$entry" ] || continue
+        name="$(basename "$entry")"
+        [ -e "$HOST_CLAUDE/$item/$name" ] || cp -f "$entry" "$LOCAL_CLAUDE/$item/$name"
+    done
+}
+refresh_unless_host "$BAKED_AGENTS" agents
+refresh_unless_host "$BAKED_RULES" rules
 backfill "$OPENSPEC_BAKED/.claude/skills" "$LOCAL_CLAUDE/skills"
 backfill "$OPENSPEC_BAKED/.claude/commands" "$LOCAL_CLAUDE/commands"
 

@@ -26,7 +26,7 @@ fail() {
 # entrypoint.sh rewrites settings.json and .claude.json under its configured
 # paths. Without overrides those are the real /home/node paths, so refuse to
 # run any scenario unless every path is overridable.
-for var in HOST_CLAUDE LOCAL_CLAUDE CLAUDE_JSON BAKED_SKILLS BAKED_STATUSLINE OPENSPEC_BAKED SERENA_BIN ASPIRE_BIN; do
+for var in HOST_CLAUDE LOCAL_CLAUDE CLAUDE_JSON BAKED_SKILLS BAKED_AGENTS BAKED_RULES BAKED_STATUSLINE OPENSPEC_BAKED SERENA_BIN ASPIRE_BIN; do
     if grep -qE "^$var=\"\\$\\{CLAUDE_YOLO_$var:-" "$ENTRYPOINT"; then
         pass
     else
@@ -66,6 +66,8 @@ run_entrypoint() {
     CLAUDE_YOLO_LOCAL_CLAUDE="$LOCAL" \
     CLAUDE_YOLO_CLAUDE_JSON="$SB/claude.json" \
     CLAUDE_YOLO_BAKED_SKILLS="${SKILLS_STUB:-$SB/no-baked-skills}" \
+    CLAUDE_YOLO_BAKED_AGENTS="${AGENTS_STUB:-$SB/no-baked-agents}" \
+    CLAUDE_YOLO_BAKED_RULES="${RULES_STUB:-$SB/no-baked-rules}" \
     CLAUDE_YOLO_BAKED_STATUSLINE="$BAKED" \
     CLAUDE_YOLO_OPENSPEC_BAKED="$SB/no-openspec-baked" \
     CLAUDE_YOLO_SERENA_BIN="$SB/no-serena" \
@@ -258,6 +260,37 @@ if run_entrypoint; then
     expect_file_content "$LOCAL/skills/host-services/SKILL.md" 'host version' "host skill must not be overridden"
 fi
 unset SKILLS_STUB
+
+# --- baked agents and delegation rule backfill (openspec/changes/agent-token-budget) ---
+CURRENT="baked agents and delegation rule backfilled when host has none"
+new_sandbox agentfill
+AGENTS_STUB="$SCRIPT_DIR/agents"
+RULES_STUB="$SCRIPT_DIR/rules"
+if run_entrypoint; then
+    for f in agents/chunk-builder.md agents/chunk-reviewer.md agents/command-runner.md rules/agent-delegation.md; do
+        if [ -f "$LOCAL/$f" ]; then pass; else fail "$CURRENT: $f not copied"; fi
+    done
+fi
+
+CURRENT="host-provided agent and rule files win"
+new_sandbox agenthost
+mkdir -p "$HOST/agents" "$HOST/rules"
+echo 'host agent' > "$HOST/agents/chunk-builder.md"
+echo 'host rule' > "$HOST/rules/agent-delegation.md"
+if run_entrypoint; then
+    expect_file_content "$LOCAL/agents/chunk-builder.md" 'host agent' "host agent must not be overridden"
+    expect_file_content "$LOCAL/rules/agent-delegation.md" 'host rule' "host rule must not be overridden"
+fi
+CURRENT="rebuilt image's agent and rule files replace older copies on the volume"
+new_sandbox agentstale
+mkdir -p "$LOCAL/agents" "$LOCAL/rules"
+echo 'old image agent' > "$LOCAL/agents/chunk-builder.md"
+echo 'old image rule' > "$LOCAL/rules/agent-delegation.md"
+if run_entrypoint; then
+    if cmp -s "$LOCAL/agents/chunk-builder.md" "$AGENTS_STUB/chunk-builder.md"; then pass; else fail "$CURRENT: stale agent kept"; fi
+    if cmp -s "$LOCAL/rules/agent-delegation.md" "$RULES_STUB/agent-delegation.md"; then pass; else fail "$CURRENT: stale rule kept"; fi
+fi
+unset AGENTS_STUB RULES_STUB
 
 # --- --secrets guardrails (openspec/changes/share-host-user-secrets) ---
 SECRET_RULE='Read(//home/node/.microsoft/usersecrets/**)'

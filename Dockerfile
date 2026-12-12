@@ -109,6 +109,12 @@ ARG OPENCODE_VERSION=1.18.34
 # stale; `claude-yolo rebuild` passes a fresh CLAUDE_CODE_CACHE_BUST value to
 # force the install to rerun - see openspec/changes/rebuild-refreshes-claude-code.
 ARG CLAUDE_CODE_CACHE_BUST=
+# Fetch npm's "latest" record for claude-code. Docker re-fetches a remote ADD
+# on every build and keeps the cache only if the content is unchanged, so a
+# new release reruns the install below on ANY build (plain `docker build`,
+# first build), not only `claude-yolo rebuild`. See
+# openspec/changes/agent-token-budget.
+ADD https://registry.npmjs.org/@anthropic-ai/claude-code/latest /tmp/claude-code-latest.json
 # chown the npm global prefix to "node" (it's root-owned by default) so the
 # unprivileged "node" user this container runs as can `npm install -g`
 # itself at runtime, not just during this root-run build step.
@@ -143,6 +149,22 @@ RUN mkdir -p /opt/skills/frontend-design \
 # /home/node for the same reason as frontend-design above. entrypoint.sh
 # backfills them into ~/.claude/skills on every start.
 COPY --chown=node:node skills/host-services /opt/skills/host-services
+
+# Small-chunk sub-agents (Haiku, no Agent tool, short fixed replies) and the
+# always-loaded rule file that tells the main thread how to brief and size
+# work for them. Baked outside /home/node like the skills above;
+# entrypoint.sh backfills them into ~/.claude/agents and ~/.claude/rules, so
+# a same-named host file wins.
+COPY --chown=node:node agents /opt/agents
+COPY --chown=node:node rules /opt/rules
+
+# Sub-agents spawned without a model run on Haiku, not on the main thread's
+# model. A per-call `model` still overrides this, which is how a chunk steps
+# up to Sonnet. Override with `docker run -e`.
+ENV CLAUDE_CODE_SUBAGENT_MODEL=haiku
+# Compact the main thread at about 25% of its context window. Every turn
+# re-reads the whole context, so a 500k-token thread costs ~10x a 50k one.
+ENV CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=25
 
 # uv/uvx: general-purpose Python tool runner, kept available at runtime for
 # any plugin or ad-hoc script that wants it (e.g. `uvx <tool>`). Not what

@@ -4,3 +4,5 @@
 !opencode-entrypoint.sh
 !statusline-command.sh
 !skills/**
+!agents/**
+!rules/**

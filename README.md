@@ -60,7 +60,7 @@ Run `claude-yolo --help` for the full usage at any time.
 | *(none)* | Same as `yolo`. |
 | `yolo [-- args...]` | Build the image if it doesn't exist yet, then run `claude --dangerously-skip-permissions [args...]` inside it. |
 | `run [-- args...]` | Same, but launches plain `claude [args...]` — normal permission prompts apply. Useful when you want the sandbox's tooling/isolation without skipping permissions. |
-| `rebuild` | Force a fresh `docker build`. Doesn't start a container. Always reinstalls the latest Claude Code and pulls the newest base image; earlier layers (apt packages, Serena) stay cached. Run this after editing the `Dockerfile`, or to pick up newer floating package versions (e.g. a .NET SDK patch) — `run`/`yolo` reuse an existing image and never rebuild automatically. |
+| `rebuild` | Force a fresh `docker build`. Doesn't start a container. Always reinstalls the latest Claude Code and pulls the newest base image (any other build also picks up a new Claude Code release, because the Dockerfile checks npm's latest version first); earlier layers (apt packages, Serena) stay cached. Run this after editing the `Dockerfile`, or to pick up newer floating package versions (e.g. a .NET SDK patch) — `run`/`yolo` reuse an existing image and never rebuild automatically. |
 | `nuke` | Removes the built image **and** the `claude-yolo-home` volume (your persisted login), after confirmation. This is the only thing that clears a saved login. |
 
 Arguments meant for `claude` itself (for `run`/`yolo` modes) must come after
@@ -283,6 +283,35 @@ Baked into the image, on top of a pinned version of Claude Code itself:
   Your containers must publish their ports.
 - **A writable npm global prefix** — `npm install -g` works at runtime as
   the `node` user, not just during the image build.
+- **Token-saving sub-agents.** Delegating to sub-agents should save tokens,
+  not burn them. Four pieces are baked in for that:
+  - Three agents in `agents/`:
+    - `chunk-builder` builds one behaviour with TDD.
+    - `chunk-reviewer` reviews one file or diff and cannot edit anything.
+    - `command-runner` runs a build or test command and returns a few lines
+      instead of the log.
+
+    All three run on Haiku, cannot spawn agents, and reply in at most 5
+    lines or 10 one-line findings.
+  - The rule file `rules/agent-delegation.md` (under 4,000 bytes, loaded in
+    every session). It tells the main thread when to delegate and when to
+    do the work itself, how small a chunk should be, and to brief agents
+    with facts it has extracted, never "read the docs". Models are Haiku by
+    default and Sonnet only to step up, never Opus. It also says when
+    `/clear` is safe.
+
+  These files are baked into `/opt/agents` and `/opt/rules` and copied to
+  `~/.claude/agents` and `~/.claude/rules` on every start, replacing older
+  copies, so edits take effect after a rebuild. A file of the same name in
+  your host's `~/.claude/agents` or `~/.claude/rules` wins.
+  - `CLAUDE_CODE_SUBAGENT_MODEL=haiku`: any sub-agent spawned without a
+    model runs on Haiku. A per-call `model` still overrides it.
+  - `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=25`: the main thread compacts at about
+    a quarter of its context window, so its context doesn't grow to
+    hundreds of thousands of tokens that every turn has to re-read.
+
+  Both are image `ENV` defaults, so `docker run -e` or an `env` entry in
+  your `settings.json` can override them.
 
 ## What this sandbox does *not* protect against
 
