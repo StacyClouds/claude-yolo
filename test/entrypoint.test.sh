@@ -26,7 +26,7 @@ fail() {
 # entrypoint.sh rewrites settings.json and .claude.json under its configured
 # paths. Without overrides those are the real /home/node paths, so refuse to
 # run any scenario unless every path is overridable.
-for var in HOST_CLAUDE LOCAL_CLAUDE CLAUDE_JSON BAKED_SKILLS BAKED_AGENTS BAKED_RULES BAKED_STATUSLINE OPENSPEC_BAKED SERENA_BIN ASPIRE_BIN; do
+for var in HOST_CLAUDE LOCAL_CLAUDE CLAUDE_JSON BAKED_SKILLS BAKED_AGENTS BAKED_RULES BAKED_HOOKS BAKED_STATUSLINE OPENSPEC_BAKED SERENA_BIN ASPIRE_BIN; do
     if grep -qE "^$var=\"\\$\\{CLAUDE_YOLO_$var:-" "$ENTRYPOINT"; then
         pass
     else
@@ -57,6 +57,8 @@ new_sandbox() {
     BAKED="$SB/baked-statusline"
     mkdir -p "$HOST" "$LOCAL" "$BAKED"
     echo '# baked default' > "$BAKED/statusline-command.sh"
+    mkdir -p "$SB/baked-hooks"
+    echo "# stub" > "$SB/baked-hooks/delegation-guard.sh"
 }
 
 run_entrypoint() {
@@ -68,6 +70,7 @@ run_entrypoint() {
     CLAUDE_YOLO_BAKED_SKILLS="${SKILLS_STUB:-$SB/no-baked-skills}" \
     CLAUDE_YOLO_BAKED_AGENTS="${AGENTS_STUB:-$SB/no-baked-agents}" \
     CLAUDE_YOLO_BAKED_RULES="${RULES_STUB:-$SB/no-baked-rules}" \
+    CLAUDE_YOLO_BAKED_HOOKS="${HOOKS_STUB:-$SB/baked-hooks}" \
     CLAUDE_YOLO_BAKED_STATUSLINE="$BAKED" \
     CLAUDE_YOLO_OPENSPEC_BAKED="$SB/no-openspec-baked" \
     CLAUDE_YOLO_SERENA_BIN="$SB/no-serena" \
@@ -261,6 +264,22 @@ if run_entrypoint; then
 fi
 unset SKILLS_STUB
 
+# --- baked skills stay current (openspec/changes/bake-mutation-skills) ---
+CURRENT="older copy of a baked skill is replaced"
+new_sandbox skillrefresh
+SKILLS_STUB="$SCRIPT_DIR/skills"
+mkdir -p "$LOCAL/skills/stryker-mutation-test" "$LOCAL/skills/mine"
+echo 'old version' > "$LOCAL/skills/stryker-mutation-test/SKILL.md"
+echo 'my skill' > "$LOCAL/skills/mine/SKILL.md"
+mkdir -p "$HOST/skills/test-integrity-sweep"
+echo 'host version' > "$HOST/skills/test-integrity-sweep/SKILL.md"
+if run_entrypoint; then
+    expect_file_content "$LOCAL/skills/stryker-mutation-test/SKILL.md" "$(cat "$SKILLS_STUB/stryker-mutation-test/SKILL.md")" "baked skill must replace the older copy"
+    expect_file_content "$LOCAL/skills/test-integrity-sweep/SKILL.md" 'host version' "host skill must win"
+    expect_file_content "$LOCAL/skills/mine/SKILL.md" 'my skill' "other skills must be left alone"
+fi
+unset SKILLS_STUB
+
 # --- baked agents and delegation rule backfill (openspec/changes/agent-token-budget) ---
 CURRENT="baked agents and delegation rule backfilled when host has none"
 new_sandbox agentfill
@@ -387,6 +406,31 @@ if run_entrypoint; then
     expect_file_content "$LOCAL/$CACHE_HOOKS" 'not json' "unreadable file must be left as it was"
     got="$(matchers "$LOCAL/$MARKET_HOOKS")"
     if [ "$got" = "Bash,Read" ]; then pass; else fail "$CURRENT: readable copy not patched, got '$got'"; fi
+fi
+
+# --- delegation hooks (openspec/changes/enforce-delegation-hooks) ---
+hook_commands() { jq -r --arg e "$1" '[.hooks[$e][]? | .matcher + "|" + (.hooks[]?.command)] | join(";")' "$LOCAL/settings.json" 2>/dev/null; }
+
+CURRENT="delegation hooks registered"
+new_sandbox hooks1
+echo '{"hooks":{"PreToolUse":[{"matcher":"Read","hooks":[{"type":"command","command":"echo mine"}]}]}}' > "$HOST/settings.json"
+if run_entrypoint; then
+    got="$(hook_commands PreToolUse)"
+    case "$got" in *"Agent|"*"delegation-guard.sh agent"*) pass ;; *) fail "$CURRENT: agent hook missing: $got" ;; esac
+    case "$got" in *"Bash|"*"delegation-guard.sh bash"*) pass ;; *) fail "$CURRENT: bash hook missing: $got" ;; esac
+    case "$got" in *"Read|echo mine"*) pass ;; *) fail "$CURRENT: host hook lost: $got" ;; esac
+    got="$(hook_commands PostToolUse)"
+    case "$got" in *"delegation-guard.sh context"*) pass ;; *) fail "$CURRENT: context hook missing: $got" ;; esac
+    run_entrypoint
+    n="$(jq '[.hooks[][]?.hooks[]?.command | select(contains("delegation-guard.sh"))] | length' "$LOCAL/settings.json")"
+    if [ "$n" = "3" ]; then pass; else fail "$CURRENT: expected 3 registrations after two runs, got $n"; fi
+fi
+
+CURRENT="delegation hooks with no host settings"
+new_sandbox hooks2
+if run_entrypoint; then
+    n="$(jq '[.hooks[][]?.hooks[]?.command | select(contains("delegation-guard.sh"))] | length' "$LOCAL/settings.json")"
+    if [ "$n" = "3" ]; then pass; else fail "$CURRENT: expected 3 registrations, got $n"; fi
 fi
 
 echo "$PASS_COUNT passed, $FAIL_COUNT failed"

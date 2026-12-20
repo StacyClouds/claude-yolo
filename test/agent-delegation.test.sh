@@ -57,6 +57,8 @@ if [ -f "$AGENTS/chunk-builder.md" ]; then
 fi
 if [ -f "$AGENTS/command-runner.md" ]; then
     check "command-runner: reply limit of 5 lines" grep -qi 'at most 5 lines' "$AGENTS/command-runner.md"
+    check "command-runner: replies only after commands finish" grep -qi 'do not reply until every command has finished' "$AGENTS/command-runner.md"
+    check "command-runner: missing output file is failed" grep -qi 'expected output file is missing' "$AGENTS/command-runner.md"
 fi
 if [ -f "$AGENTS/chunk-reviewer.md" ]; then
     check "chunk-reviewer: at most 10 findings" grep -qi 'at most 10 findings' "$AGENTS/chunk-reviewer.md"
@@ -79,7 +81,7 @@ if [ -f "$RULE" ]; then
     check "rule file: never Opus for sub-agents" grep -qi 'never use opus' "$RULE"
     check "rule file: mentions /clear" grep -q '/clear' "$RULE"
     check "rule file: mentions SendMessage" grep -q 'SendMessage' "$RULE"
-    check "rule file: too big means split or chunk-builder on sonnet" grep -qi 'after `too big`, either split the chunk or send it to `chunk-builder` with `model: sonnet`' "$RULE"
+    check "rule file: only a single behaviour goes to sonnet after too big" grep -qi 'only a single behaviour goes to `chunk-builder` with `model: sonnet`' "$RULE"
     check "rule file: never build with general-purpose" grep -qi 'never send building work to `general-purpose`' "$RULE"
     check "rule file: never tell an agent not to split" grep -qi 'never tell an agent not to split' "$RULE"
     check "rule file: one behaviour per brief" grep -qi 'one behaviour per `chunk-builder` brief' "$RULE"
@@ -87,8 +89,14 @@ if [ -f "$RULE" ]; then
     check "rule file: general-purpose start cost" grep -q '36k' "$RULE"
     check "rule file: chunk not limited to one file and its test" sh -c "! grep -qi 'one file and its test' '$RULE'"
     check "rule file: file-disjoint parallel work" grep -qi 'file-disjoint' "$RULE"
+    check "rule file: split a brief with more than one behaviour" grep -qi 'more than one behaviour.*split' "$RULE"
+    check "rule file: Sonnet only for a single behaviour" grep -qi 'only for one behaviour' "$RULE"
+    check "rule file: code or tests are not design judgement" grep -qi 'code or tests from a brief is not design judgement' "$RULE"
+    check "rule file: never read agent output" grep -qi 'never read an agent.s output file or transcript' "$RULE"
 fi
 check "Dockerfile copies rules/ to /opt/rules" grep -qE '^COPY .* rules/? /opt/rules/?$' "$DOCKERFILE"
+check "Dockerfile copies hooks/ to /opt/hooks" grep -qE '^COPY .* hooks/? /opt/hooks/?$' "$DOCKERFILE"
+check ".dockerignore lets hooks/ into the build context" grep -qxF '!hooks/**' "$SCRIPT_DIR/.dockerignore"
 check ".dockerignore lets rules/ into the build context" grep -qx '!rules/\*\*' "$SCRIPT_DIR/.dockerignore"
 
 # --- image environment defaults ---

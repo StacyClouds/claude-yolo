@@ -29,6 +29,7 @@ CLAUDE_JSON="${CLAUDE_YOLO_CLAUDE_JSON:-/home/node/.claude.json}"
 BAKED_SKILLS="${CLAUDE_YOLO_BAKED_SKILLS:-/opt/skills}"
 BAKED_AGENTS="${CLAUDE_YOLO_BAKED_AGENTS:-/opt/agents}"
 BAKED_RULES="${CLAUDE_YOLO_BAKED_RULES:-/opt/rules}"
+BAKED_HOOKS="${CLAUDE_YOLO_BAKED_HOOKS:-/opt/hooks}"
 BAKED_STATUSLINE="${CLAUDE_YOLO_BAKED_STATUSLINE:-/opt/statusline}"
 OPENSPEC_BAKED="${CLAUDE_YOLO_OPENSPEC_BAKED:-/opt/openspec-baked}"
 
@@ -180,6 +181,25 @@ find "$LOCAL_CLAUDE/plugins" -path '*context-mode*/hooks/hooks.json' 2>/dev/null
     fi
 done
 
+# Back the delegation rules with hooks (openspec/changes/enforce-delegation-hooks):
+# deny general-purpose agents for building work, nudge direct test runs, warn
+# when the main context grows large. Registered in the container's own
+# settings.json on every start, after the host sync that would drop them; any
+# earlier registration of ours is replaced, other hooks are kept.
+if [ -f "$BAKED_HOOKS/delegation-guard.sh" ]; then
+    jq --arg g "sh $BAKED_HOOKS/delegation-guard.sh" '
+        def ours: (.hooks // []) | any(.command | tostring | contains("delegation-guard.sh"));
+        def drop($e): .hooks[$e] = [(.hooks[$e] // [])[] | select(ours | not)];
+        drop("PreToolUse") | drop("PostToolUse")
+        | .hooks.PreToolUse += [
+            {matcher: "Agent", hooks: [{type: "command", command: ($g + " agent")}]},
+            {matcher: "Bash", hooks: [{type: "command", command: ($g + " bash")}]}]
+        | .hooks.PostToolUse += [
+            {matcher: "*", hooks: [{type: "command", command: ($g + " context")}]}]' \
+        "$LOCAL_CLAUDE/settings.json" > "$LOCAL_CLAUDE/settings.json.tmp" &&
+        mv "$LOCAL_CLAUDE/settings.json.tmp" "$LOCAL_CLAUDE/settings.json"
+fi
+
 # The serena plugin's own .mcp.json (synced from the host's ~/.claude above,
 # or from a fresh marketplace install inside the container) launches it via
 # `uvx --from git+https://github.com/oraios/serena serena start-mcp-server`.
@@ -250,9 +270,8 @@ backfill() {
     done
 }
 
-backfill "$BAKED_SKILLS" "$LOCAL_CLAUDE/skills"
 
-# Baked sub-agents and the delegation rule file: unlike backfill, these are
+# Baked skills, sub-agents and the delegation rule file: unlike backfill, these are
 # copied over any earlier copy on every start, so a rebuilt image's edits
 # take effect (~/.claude lives on the persistent claude-yolo-home volume).
 # A same-named file from the host still wins - checked against the host
@@ -265,9 +284,12 @@ refresh_unless_host() {
     for entry in "$src"/*; do
         [ -e "$entry" ] || continue
         name="$(basename "$entry")"
-        [ -e "$HOST_CLAUDE/$item/$name" ] || cp -f "$entry" "$LOCAL_CLAUDE/$item/$name"
+        [ -e "$HOST_CLAUDE/$item/$name" ] && continue
+        rm -rf "${LOCAL_CLAUDE:?}/$item/$name"
+        cp -a "$entry" "$LOCAL_CLAUDE/$item/$name"
     done
 }
+refresh_unless_host "$BAKED_SKILLS" skills
 refresh_unless_host "$BAKED_AGENTS" agents
 refresh_unless_host "$BAKED_RULES" rules
 backfill "$OPENSPEC_BAKED/.claude/skills" "$LOCAL_CLAUDE/skills"

@@ -37,6 +37,8 @@ in_stage() {
     # in_stage <extended regex>: matches somewhere in the final stage
     printf '%s' "$final_stage" | grep -qE "$1"
 }
+check "installs the .NET 11 channel" in_stage 'dotnet-install\.sh --channel 11\.0'
+check "no .NET preview quality" sh -c "! printf %s \"\$1\" | grep -q -- '--quality preview'" _ "$final_stage"
 check "installs the Go toolchain" in_stage 'go\.dev/dl/'
 check "Go is on PATH" in_stage '^ENV PATH=.*/usr/local/go/bin'
 check "user-installed Go tools are on PATH" in_stage '^ENV PATH=.*/home/node/go/bin'

@@ -9,6 +9,8 @@ You run the commands in your brief and report what happened. You do not edit fil
 
 ## Work from the brief
 - Run exactly the commands given, in the given folder.
+- Do not reply until every command has finished. Wait for any you run in the background.
+- If an expected output file is missing, the status is `failed`.
 - Pipe long output through `tail`, `grep` or `jq` to find the result lines: totals, the first error, and the mutation score.
 - Read a file only to find the first failure's message. Never read whole docs, specs or design files.
 

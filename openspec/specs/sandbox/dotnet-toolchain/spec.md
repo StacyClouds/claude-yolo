@@ -5,7 +5,7 @@ Provides .NET SDKs inside the sandbox image so mounted .NET projects can be buil
 ## Requirements
 
 ### Requirement: Multiple .NET SDK versions available
-The sandbox image SHALL provide the .NET SDK for major versions 8, 9, and 10, each independently usable via `dotnet build`/`run`/`test` against its matching target framework moniker.
+The sandbox image SHALL provide the generally available .NET SDK for major versions 8, 9, 10, and 11, each independently usable via `dotnet build`/`run`/`test` against its matching target framework moniker. Each SHALL float to the latest patch of its channel on every rebuild.
 
 #### Scenario: .NET 8 SDK present
 - **WHEN** `dotnet --list-sdks` is run inside the container
@@ -19,16 +19,13 @@ The sandbox image SHALL provide the .NET SDK for major versions 8, 9, and 10, ea
 - **WHEN** `dotnet --list-sdks` is run inside the container
 - **THEN** a 10.x SDK entry SHALL be listed
 
-### Requirement: Latest .NET 11 preview available
-The sandbox image SHALL provide the latest available preview build of the .NET 11 SDK, so mounted projects can be tried against the upcoming release ahead of its GA.
-
-#### Scenario: .NET 11 preview SDK present
+#### Scenario: .NET 11 GA SDK present
 - **WHEN** `dotnet --list-sdks` is run inside the container
-- **THEN** an 11.x SDK entry SHALL be listed
+- **THEN** an 11.x SDK entry without a preview or release candidate suffix SHALL be listed
 
-#### Scenario: Preview build floats to the newest available, not a fixed version
-- **WHEN** the sandbox image is rebuilt after Microsoft publishes a newer .NET 11 preview
-- **THEN** the rebuilt image SHALL pick up that newer preview build, rather than staying pinned to whichever preview was newest at an earlier build
+#### Scenario: Image does not install previews
+- **WHEN** the Dockerfile is inspected
+- **THEN** no `dotnet-install` call uses `--quality preview`
 
 ### Requirement: .NET tooling runs as the unprivileged sandbox user
 The .NET SDKs SHALL be usable by the non-root `node` user the container runs as, without requiring elevated privileges or additional permission grants.

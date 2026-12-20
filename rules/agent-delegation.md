@@ -13,7 +13,7 @@ Agents must save tokens, not cost them.
 ## Chunk size
 - One behaviour per `chunk-builder` brief, with the files it needs. The target is about 15 turns.
 - Split the work by what each piece needs to know, not by app or stage. Several tiny calls beat one huge one.
-- After `too big`, either split the chunk or send it to `chunk-builder` with `model: sonnet`.
+- After `too big`, a brief with more than one behaviour is split. Only a single behaviour goes to `chunk-builder` with `model: sonnet`.
 - Never send building work to `general-purpose`, and never tell an agent not to split.
 
 ## Briefs
@@ -23,7 +23,7 @@ Agents must save tokens, not cost them.
 
 ## Models
 - Do not pass `model` by default. The baked agents and the image default run on Haiku.
-- Pass `model: sonnet` only after a Haiku attempt failed or replied `too big`, or when the chunk needs design judgement.
+- Pass `model: sonnet` only for one behaviour that Haiku failed or replied `too big` on, or that needs design judgement. Writing code or tests from a brief is not design judgement.
 - Never use Opus for a sub-agent.
 
 ## Replies
@@ -40,6 +40,7 @@ Agents must save tokens, not cost them.
 ## Follow-ups
 - Bundle the fixes for one chunk into one message, and send it to the same agent with `SendMessage`. Its context is still cached and already briefed.
 - Start a fresh agent once the old one has run more than about 15 turns.
+- Never read an agent's output file or transcript. Ask the agent with `SendMessage`.
 
 ## Parallel work
 - Run agents in parallel only for file-disjoint work, each in its own worktree.

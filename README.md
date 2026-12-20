@@ -240,8 +240,10 @@ Baked into the image, on top of a pinned version of Claude Code itself:
   for names your host's own `~/.claude` doesn't already provide*. If your
   host has an unrelated `~/.claude` folder that lacks these, you still get
   them; if your host's `~/.claude` has its own version, that wins.
-- **`frontend-design` skill** — same backfill treatment, from
-  `/opt/skills`.
+- **`frontend-design` skill** — from `/opt/skills`; replaces older copies on each
+  start unless your host has a skill of the same name.
+- **`modern-web-guidance` skill and command** — the latest npm release, run
+  with usage telemetry off.
 - **Status line** — `statusline-command.sh`, baked under `/opt/statusline`.
   On every start it is installed into `~/.claude` and `statusLine` is set in
   the container's `settings.json` to run it. Your host's `statusLine` setting
@@ -261,7 +263,7 @@ Baked into the image, on top of a pinned version of Claude Code itself:
   its default `git+` invocation. One consequence: serena's version is pinned
   to whatever was fetched at the last `claude-yolo rebuild`, rather than
   always tracking the latest commit.
-- **.NET SDKs 8, 9, 10, and the latest 11 preview**, plus `dotnet-stryker`
+- **.NET SDKs 8, 9, 10 and 11**, plus `dotnet-stryker`
   (mutation testing) as a global `dotnet` tool — usable by the unprivileged
   `node` user the container runs as.
 - **Go** (latest stable at build time), with `gopls`, `dlv`, `golangci-lint` and `gremlins`
@@ -284,11 +286,14 @@ Baked into the image, on top of a pinned version of Claude Code itself:
 - **`procps`** — `ps`, `pgrep` and `pkill`, for stopping background processes
   such as test servers.
 - **`host-services` skill** (from `skills/host-services`, baked into
-  `/opt/skills` and copied to `~/.claude/skills` on start unless your host
+  `/opt/skills` and copied to `~/.claude/skills` on every start unless your host
   already has one of that name) — tells the agent to reach services on your
   machine, such as the Cosmos DB and Azurite emulators, as
   `host.docker.internal` rather than `localhost`, and how to probe a host port.
   Your containers must publish their ports.
+- **`stryker-mutation-test` and `test-integrity-sweep` skills** — baked from
+  `skills/`. Like every skill in `/opt/skills`, they replace older copies on each
+  start unless your host has a skill of the same name.
 - **A writable npm global prefix** — `npm install -g` works at runtime as
   the `node` user, not just during the image build.
 - **Token-saving sub-agents.** Delegating to sub-agents should save tokens,
@@ -307,6 +312,11 @@ Baked into the image, on top of a pinned version of Claude Code itself:
     with facts it has extracted, never "read the docs". Models are Haiku by
     default and Sonnet only to step up, never Opus. It also says when
     `/clear` is safe.
+  - The hook script `hooks/delegation-guard.sh`, registered on every start
+    in the container's own settings. It denies `general-purpose` agents
+    for building, testing or mutation work, reminds the main thread to use
+    `command-runner` for direct test runs, and warns when the main context
+    passes 120k tokens (again every 40k). Sub-agent calls are not nudged.
 
   These files are baked into `/opt/agents` and `/opt/rules` and copied to
   `~/.claude/agents` and `~/.claude/rules` on every start, replacing older
