@@ -294,6 +294,15 @@ Baked into the image, on top of a pinned version of Claude Code itself:
 - **`stryker-mutation-test` and `test-integrity-sweep` skills** — baked from
   `skills/`. Like every skill in `/opt/skills`, they replace older copies on each
   start unless your host has a skill of the same name.
+- **Microsoft SQL skills** — the image bakes the `microsoft/microsoft-sql` skill
+  set (about 115 skills, installed with `npx skills add microsoft/microsoft-sql`)
+  into `/opt/sql-skills`. They are deliberately not in `~/.claude/skills`, so
+  they cost no tokens in a normal session. Only one router skill,
+  `microsoft-sql`, is copied into `~/.claude/skills`. It tells Claude to run
+  `grep -i <keyword> /opt/sql-skills/INDEX.tsv` and then read only the
+  matching `SKILL.md`. A build re-installs the skills when the Microsoft repo
+  has a new commit. The install runs with `DO_NOT_TRACK=1`, so the skills tool
+  sends no usage data.
 - **A writable npm global prefix** — `npm install -g` works at runtime as
   the `node` user, not just during the image build.
 - **Token-saving sub-agents.** Delegating to sub-agents should save tokens,

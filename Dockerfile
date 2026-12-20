@@ -163,12 +163,28 @@ RUN npm install -g modern-web-guidance@latest \
     && chmod +x "$(npm config get prefix)/bin/modern-web-guidance" \
     && chown -R node:node "$pkg" /opt/skills/modern-web-guidance
 
+# Microsoft SQL skills, kept in /opt/sql-skills rather than /opt/skills so they
+# stay outside the skill list (no per-session token cost). The router skill is
+# the only one listed. DO_NOT_TRACK is set on this step only, because Claude
+# Code also reads DISABLE_TELEMETRY and that must not be set for the session.
+# A new commit on the repo reruns the install.
+ADD https://api.github.com/repos/microsoft/microsoft-sql/commits/HEAD /tmp/microsoft-sql-latest.json
+COPY scripts/build-sql-skills-index.sh /tmp/build-sql-skills-index.sh
+RUN HOME=/tmp/mssql-skills DO_NOT_TRACK=1 npx -y skills add microsoft/microsoft-sql -g -a claude-code -y \
+    && mkdir -p /opt/sql-skills \
+    && mv /tmp/mssql-skills/.claude/skills/* /opt/sql-skills/ \
+    && rm -rf /tmp/mssql-skills \
+    && sh /tmp/build-sql-skills-index.sh /opt/sql-skills \
+    && rm /tmp/build-sql-skills-index.sh \
+    && chown -R node:node /opt/sql-skills
+
 # Skills written for this sandbox, kept in the repo and baked outside
 # /home/node for the same reason as frontend-design above. entrypoint.sh
 # backfills them into ~/.claude/skills on every start.
 COPY --chown=node:node skills/host-services /opt/skills/host-services
 COPY --chown=node:node skills/stryker-mutation-test /opt/skills/stryker-mutation-test
 COPY --chown=node:node skills/test-integrity-sweep /opt/skills/test-integrity-sweep
+COPY --chown=node:node skills/microsoft-sql /opt/skills/microsoft-sql
 
 # Small-chunk sub-agents (Haiku, no Agent tool, short fixed replies) and the
 # always-loaded rule file that tells the main thread how to brief and size

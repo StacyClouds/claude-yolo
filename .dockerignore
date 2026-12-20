@@ -7,3 +7,4 @@
 !agents/**
 !rules/**
 !hooks/**
+!scripts/build-sql-skills-index.sh

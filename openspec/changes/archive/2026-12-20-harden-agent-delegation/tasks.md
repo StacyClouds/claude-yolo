@@ -5,4 +5,4 @@
 
 ## 2. Real session
 
-- [ ] 2.1 After an image rebuild, check one session: no agent output file read, no runner reply before its command finished, no Sonnet builder without a single-behaviour reason.
+- [x] 2.1 After an image rebuild, check one session: no agent output file read, no runner reply before its command finished, no Sonnet builder without a single-behaviour reason.
