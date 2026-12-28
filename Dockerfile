@@ -153,10 +153,13 @@ RUN mkdir -p /opt/skills/frontend-design \
 # off usage telemetry, which would send search queries to Google. The flag is
 # used rather than DISABLE_TELEMETRY, which Claude Code also reads.
 ADD https://registry.npmjs.org/modern-web-guidance/latest /tmp/modern-web-guidance-latest.json
+COPY scripts/wrap-web-guidance-skill.sh /tmp/wrap-web-guidance-skill.sh
 RUN npm install -g modern-web-guidance@latest \
     && pkg="$(npm root -g)/modern-web-guidance" \
     && mkdir -p /opt/skills/modern-web-guidance \
     && cp "$pkg/skills/modern-web-guidance/SKILL.md" /opt/skills/modern-web-guidance/ \
+    && sh /tmp/wrap-web-guidance-skill.sh /opt/skills/modern-web-guidance/SKILL.md \
+    && rm /tmp/wrap-web-guidance-skill.sh \
     && rm "$(npm config get prefix)/bin/modern-web-guidance" \
     && printf '#!/bin/sh\nexec node %s "$@" --telemetry=false\n' "$pkg/skills/modern-web-guidance/modern-web.mjs" \
         > "$(npm config get prefix)/bin/modern-web-guidance" \
@@ -353,7 +356,7 @@ RUN printf '#!/bin/sh\nexec uv run --with mutmut mutmut "$@"\n' > /usr/local/bin
 
 # Svelte: the framework itself is a per-project dependency; these are the
 # package manager and editor support around it.
-RUN npm install -g pnpm typescript svelte-language-server \
+RUN npm install -g pnpm@latest typescript@latest svelte-language-server@latest \
     && chown -R node:node "$(npm config get prefix)"
 
 # Bake OpenSpec's Claude Code integration — the `opsx:*` commands

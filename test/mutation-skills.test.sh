@@ -1,4 +1,6 @@
 #!/bin/sh
+# The check patterns are meant literally, so single quotes are intended.
+# shellcheck disable=SC2016
 # The baked mutation testing and test integrity skills
 # (see openspec/changes/bake-mutation-skills). The image is not built here.
 #

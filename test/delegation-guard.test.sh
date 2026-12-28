@@ -96,7 +96,7 @@ run context "$(jq -cn --arg t "$WORK/t.jsonl" '{session_id:"s3",transcript_path:
 expect_silent "sub-agent context is not warned"
 
 transcript 200000
-(export DELEGATION_CONTEXT_STEP=0; run context "$(ctx_json s9)"; expect_code 0 "zero step does not crash")
+if (export DELEGATION_CONTEXT_STEP=0; run context "$(ctx_json s9)"; [ "$CODE" -eq 0 ]); then ok; else bad "zero step does not crash"; fi
 run context "$(jq -cn '{session_id:"s4",transcript_path:"/nonexistent"}')"
 expect_code 0 "missing transcript is allowed"
 expect_silent "missing transcript is silent"

@@ -433,5 +433,16 @@ if run_entrypoint; then
     if [ "$n" = "3" ]; then pass; else fail "$CURRENT: expected 3 registrations, got $n"; fi
 fi
 
+CURRENT="a hook grouped with the guard is kept"
+new_sandbox hooks3
+echo '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"sh /old/delegation-guard.sh bash"},{"type":"command","command":"echo grouped"}]}]}}' > "$HOST/settings.json"
+if run_entrypoint; then
+    got="$(hook_commands PreToolUse)"
+    case "$got" in *"Bash|echo grouped"*) pass ;; *) fail "$CURRENT: grouped hook lost: $got" ;; esac
+    case "$got" in *"/old/delegation-guard.sh"*) fail "$CURRENT: old guard kept: $got" ;; *) pass ;; esac
+    n="$(jq '[.hooks.PreToolUse[] | select(.hooks | length == 0)] | length' "$LOCAL/settings.json")"
+    if [ "$n" = "0" ]; then pass; else fail "$CURRENT: $n empty matcher entries left"; fi
+fi
+
 echo "$PASS_COUNT passed, $FAIL_COUNT failed"
 [ "$FAIL_COUNT" -eq 0 ]

@@ -188,8 +188,12 @@ done
 # earlier registration of ours is replaced, other hooks are kept.
 if [ -f "$BAKED_HOOKS/delegation-guard.sh" ]; then
     jq --arg g "sh $BAKED_HOOKS/delegation-guard.sh" '
-        def ours: (.hooks // []) | any(.command | tostring | contains("delegation-guard.sh"));
-        def drop($e): .hooks[$e] = [(.hooks[$e] // [])[] | select(ours | not)];
+        def ours: .command | tostring | contains("delegation-guard.sh");
+        def drop($e): .hooks[$e] = [
+            (.hooks[$e] // [])[]
+            | .hooks = [(.hooks // [])[] | select(ours | not)]
+            | select(.hooks | length > 0)
+        ];
         drop("PreToolUse") | drop("PostToolUse")
         | .hooks.PreToolUse += [
             {matcher: "Agent", hooks: [{type: "command", command: ($g + " agent")}]},

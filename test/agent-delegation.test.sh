@@ -1,4 +1,6 @@
 #!/bin/sh
+# The check patterns are meant literally, so single quotes are intended.
+# shellcheck disable=SC2016
 # Checks on the baked sub-agent definitions, the delegation rule file and
 # the image defaults that go with them (see
 # openspec/changes/agent-token-budget). The image is not built here.
