@@ -13,4 +13,4 @@
 
 ## 4. Verification
 
-- [ ] 4.1 On a machine with Docker, run `claude-yolo rebuild` twice and confirm the npm install step reruns while the apt layers stay cached
+- [x] 4.1 On a machine with Docker, run `claude-yolo rebuild` twice and confirm the npm install step reruns while the apt layers stay cached

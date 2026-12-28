@@ -4,3 +4,8 @@
 !opencode-entrypoint.sh
 !statusline-command.sh
 !skills/**
+!agents/**
+!rules/**
+!hooks/**
+!scripts/build-sql-skills-index.sh
+!scripts/wrap-web-guidance-skill.sh

@@ -13,7 +13,7 @@
 
 - [x] 3.1 Add `!statusline-command.sh` to `.dockerignore`; verify `git diff .dockerignore` shows only the added line
 - [x] 3.2 Copy `statusline-command.sh` to `/opt/statusline/` in the `Dockerfile`; verify the repository's hadolint workflow configuration passes on the changed file
-- [ ] 3.3 Run `claude-yolo rebuild` on a machine with Docker, then start a container with an empty `~/.claude` and verify the status line renders and `statusLine` is present in the container's `settings.json`
+- [x] 3.3 Run `claude-yolo rebuild` on a machine with Docker, then start a container with an empty `~/.claude` and verify the status line renders and `statusLine` is present in the container's `settings.json`
 
 ## 4. Documentation
 

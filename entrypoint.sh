@@ -27,6 +27,9 @@ HOST_CLAUDE="${CLAUDE_YOLO_HOST_CLAUDE:-/home/node/.claude-host}"
 LOCAL_CLAUDE="${CLAUDE_YOLO_LOCAL_CLAUDE:-/home/node/.claude}"
 CLAUDE_JSON="${CLAUDE_YOLO_CLAUDE_JSON:-/home/node/.claude.json}"
 BAKED_SKILLS="${CLAUDE_YOLO_BAKED_SKILLS:-/opt/skills}"
+BAKED_AGENTS="${CLAUDE_YOLO_BAKED_AGENTS:-/opt/agents}"
+BAKED_RULES="${CLAUDE_YOLO_BAKED_RULES:-/opt/rules}"
+BAKED_HOOKS="${CLAUDE_YOLO_BAKED_HOOKS:-/opt/hooks}"
 BAKED_STATUSLINE="${CLAUDE_YOLO_BAKED_STATUSLINE:-/opt/statusline}"
 OPENSPEC_BAKED="${CLAUDE_YOLO_OPENSPEC_BAKED:-/opt/openspec-baked}"
 
@@ -65,7 +68,7 @@ mv "$CLAUDE_JSON.tmp" "$CLAUDE_JSON"
 # restart even though the plugin's own files (now handled by the merge
 # below) persist — add the plugin to the host's own settings.json if you
 # want it to stay enabled by default too.
-DIR_ITEMS="agents commands skills plugins rules workflows"
+DIR_ITEMS="agents commands skills plugins rules workflows hooks"
 FILE_ITEMS="CLAUDE.md settings.json settings.local.json keybindings.json"
 
 if [ -d "$HOST_CLAUDE" ]; then
@@ -117,6 +120,19 @@ if [ -d "$HOST_CLAUDE" ]; then
             mv "$path.tmp" "$path"
         fi
     done
+
+    # Hook commands in the host's settings carry host paths such as
+    # /Users/<name>/.claude/hooks/..., which don't exist here. Point them at
+    # the container's copy.
+    for f in settings.json settings.local.json; do
+        path="$LOCAL_CLAUDE/$f"
+        if [ -f "$path" ]; then
+            jq --arg dir "$LOCAL_CLAUDE/" \
+                'if .hooks then .hooks |= walk(if type == "string" then gsub("(/Users|/home)/[^/\"]+/\\.claude/"; $dir) else . end) else . end' \
+                "$path" > "$path.tmp"
+            mv "$path.tmp" "$path"
+        fi
+    done
 fi
 
 # Status line script: always the one baked into the image. The host's own
@@ -153,6 +169,40 @@ mv "$LOCAL_CLAUDE/settings.json.tmp" "$LOCAL_CLAUDE/settings.json"
 jq '.statusLine = {type: "command", command: "bash ~/.claude/statusline-command.sh", padding: 0}' \
     "$LOCAL_CLAUDE/settings.json" > "$LOCAL_CLAUDE/settings.json.tmp"
 mv "$LOCAL_CLAUDE/settings.json.tmp" "$LOCAL_CLAUDE/settings.json"
+
+# context-mode hooks the Agent tool only to append its own instructions to
+# every sub-agent's brief, and has no setting to turn that off. Drop that one
+# entry from the container's copies; its other hooks stay. Its repair and
+# upgrade steps can put it back, so this runs on every start.
+find "$LOCAL_CLAUDE/plugins" -path '*context-mode*/hooks/hooks.json' 2>/dev/null | while IFS= read -r f; do
+    if jq -e 'any(.hooks.PreToolUse[]?; .matcher == "Agent")' "$f" >/dev/null 2>&1; then
+        jq '.hooks.PreToolUse |= map(select(.matcher != "Agent"))' "$f" > "$f.tmp"
+        mv "$f.tmp" "$f"
+    fi
+done
+
+# Back the delegation rules with hooks (openspec/changes/enforce-delegation-hooks):
+# deny general-purpose agents for building work, nudge direct test runs, warn
+# when the main context grows large. Registered in the container's own
+# settings.json on every start, after the host sync that would drop them; any
+# earlier registration of ours is replaced, other hooks are kept.
+if [ -f "$BAKED_HOOKS/delegation-guard.sh" ]; then
+    jq --arg g "sh $BAKED_HOOKS/delegation-guard.sh" '
+        def ours: .command | tostring | contains("delegation-guard.sh");
+        def drop($e): .hooks[$e] = [
+            (.hooks[$e] // [])[]
+            | .hooks = [(.hooks // [])[] | select(ours | not)]
+            | select(.hooks | length > 0)
+        ];
+        drop("PreToolUse") | drop("PostToolUse")
+        | .hooks.PreToolUse += [
+            {matcher: "Agent", hooks: [{type: "command", command: ($g + " agent")}]},
+            {matcher: "Bash", hooks: [{type: "command", command: ($g + " bash")}]}]
+        | .hooks.PostToolUse += [
+            {matcher: "*", hooks: [{type: "command", command: ($g + " context")}]}]' \
+        "$LOCAL_CLAUDE/settings.json" > "$LOCAL_CLAUDE/settings.json.tmp" &&
+        mv "$LOCAL_CLAUDE/settings.json.tmp" "$LOCAL_CLAUDE/settings.json"
+fi
 
 # The serena plugin's own .mcp.json (synced from the host's ~/.claude above,
 # or from a fresh marketplace install inside the container) launches it via
@@ -224,7 +274,28 @@ backfill() {
     done
 }
 
-backfill "$BAKED_SKILLS" "$LOCAL_CLAUDE/skills"
+
+# Baked skills, sub-agents and the delegation rule file: unlike backfill, these are
+# copied over any earlier copy on every start, so a rebuilt image's edits
+# take effect (~/.claude lives on the persistent claude-yolo-home volume).
+# A same-named file from the host still wins - checked against the host
+# folder, since the local one also holds copies left by older images.
+refresh_unless_host() {
+    src="$1"
+    item="$2"
+    [ -d "$src" ] || return 0
+    mkdir -p "$LOCAL_CLAUDE/$item"
+    for entry in "$src"/*; do
+        [ -e "$entry" ] || continue
+        name="$(basename "$entry")"
+        [ -e "$HOST_CLAUDE/$item/$name" ] && continue
+        rm -rf "${LOCAL_CLAUDE:?}/$item/$name"
+        cp -a "$entry" "$LOCAL_CLAUDE/$item/$name"
+    done
+}
+refresh_unless_host "$BAKED_SKILLS" skills
+refresh_unless_host "$BAKED_AGENTS" agents
+refresh_unless_host "$BAKED_RULES" rules
 backfill "$OPENSPEC_BAKED/.claude/skills" "$LOCAL_CLAUDE/skills"
 backfill "$OPENSPEC_BAKED/.claude/commands" "$LOCAL_CLAUDE/commands"
 

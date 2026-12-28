@@ -26,7 +26,7 @@ fail() {
 # entrypoint.sh rewrites settings.json and .claude.json under its configured
 # paths. Without overrides those are the real /home/node paths, so refuse to
 # run any scenario unless every path is overridable.
-for var in HOST_CLAUDE LOCAL_CLAUDE CLAUDE_JSON BAKED_SKILLS BAKED_STATUSLINE OPENSPEC_BAKED SERENA_BIN ASPIRE_BIN; do
+for var in HOST_CLAUDE LOCAL_CLAUDE CLAUDE_JSON BAKED_SKILLS BAKED_AGENTS BAKED_RULES BAKED_HOOKS BAKED_STATUSLINE OPENSPEC_BAKED SERENA_BIN ASPIRE_BIN; do
     if grep -qE "^$var=\"\\$\\{CLAUDE_YOLO_$var:-" "$ENTRYPOINT"; then
         pass
     else
@@ -57,6 +57,8 @@ new_sandbox() {
     BAKED="$SB/baked-statusline"
     mkdir -p "$HOST" "$LOCAL" "$BAKED"
     echo '# baked default' > "$BAKED/statusline-command.sh"
+    mkdir -p "$SB/baked-hooks"
+    echo "# stub" > "$SB/baked-hooks/delegation-guard.sh"
 }
 
 run_entrypoint() {
@@ -66,6 +68,9 @@ run_entrypoint() {
     CLAUDE_YOLO_LOCAL_CLAUDE="$LOCAL" \
     CLAUDE_YOLO_CLAUDE_JSON="$SB/claude.json" \
     CLAUDE_YOLO_BAKED_SKILLS="${SKILLS_STUB:-$SB/no-baked-skills}" \
+    CLAUDE_YOLO_BAKED_AGENTS="${AGENTS_STUB:-$SB/no-baked-agents}" \
+    CLAUDE_YOLO_BAKED_RULES="${RULES_STUB:-$SB/no-baked-rules}" \
+    CLAUDE_YOLO_BAKED_HOOKS="${HOOKS_STUB:-$SB/baked-hooks}" \
     CLAUDE_YOLO_BAKED_STATUSLINE="$BAKED" \
     CLAUDE_YOLO_OPENSPEC_BAKED="$SB/no-openspec-baked" \
     CLAUDE_YOLO_SERENA_BIN="$SB/no-serena" \
@@ -259,6 +264,53 @@ if run_entrypoint; then
 fi
 unset SKILLS_STUB
 
+# --- baked skills stay current (openspec/changes/bake-mutation-skills) ---
+CURRENT="older copy of a baked skill is replaced"
+new_sandbox skillrefresh
+SKILLS_STUB="$SCRIPT_DIR/skills"
+mkdir -p "$LOCAL/skills/stryker-mutation-test" "$LOCAL/skills/mine"
+echo 'old version' > "$LOCAL/skills/stryker-mutation-test/SKILL.md"
+echo 'my skill' > "$LOCAL/skills/mine/SKILL.md"
+mkdir -p "$HOST/skills/test-integrity-sweep"
+echo 'host version' > "$HOST/skills/test-integrity-sweep/SKILL.md"
+if run_entrypoint; then
+    expect_file_content "$LOCAL/skills/stryker-mutation-test/SKILL.md" "$(cat "$SKILLS_STUB/stryker-mutation-test/SKILL.md")" "baked skill must replace the older copy"
+    expect_file_content "$LOCAL/skills/test-integrity-sweep/SKILL.md" 'host version' "host skill must win"
+    expect_file_content "$LOCAL/skills/mine/SKILL.md" 'my skill' "other skills must be left alone"
+fi
+unset SKILLS_STUB
+
+# --- baked agents and delegation rule backfill (openspec/changes/agent-token-budget) ---
+CURRENT="baked agents and delegation rule backfilled when host has none"
+new_sandbox agentfill
+AGENTS_STUB="$SCRIPT_DIR/agents"
+RULES_STUB="$SCRIPT_DIR/rules"
+if run_entrypoint; then
+    for f in agents/chunk-builder.md agents/chunk-reviewer.md agents/command-runner.md rules/agent-delegation.md; do
+        if [ -f "$LOCAL/$f" ]; then pass; else fail "$CURRENT: $f not copied"; fi
+    done
+fi
+
+CURRENT="host-provided agent and rule files win"
+new_sandbox agenthost
+mkdir -p "$HOST/agents" "$HOST/rules"
+echo 'host agent' > "$HOST/agents/chunk-builder.md"
+echo 'host rule' > "$HOST/rules/agent-delegation.md"
+if run_entrypoint; then
+    expect_file_content "$LOCAL/agents/chunk-builder.md" 'host agent' "host agent must not be overridden"
+    expect_file_content "$LOCAL/rules/agent-delegation.md" 'host rule' "host rule must not be overridden"
+fi
+CURRENT="rebuilt image's agent and rule files replace older copies on the volume"
+new_sandbox agentstale
+mkdir -p "$LOCAL/agents" "$LOCAL/rules"
+echo 'old image agent' > "$LOCAL/agents/chunk-builder.md"
+echo 'old image rule' > "$LOCAL/rules/agent-delegation.md"
+if run_entrypoint; then
+    if cmp -s "$LOCAL/agents/chunk-builder.md" "$AGENTS_STUB/chunk-builder.md"; then pass; else fail "$CURRENT: stale agent kept"; fi
+    if cmp -s "$LOCAL/rules/agent-delegation.md" "$RULES_STUB/agent-delegation.md"; then pass; else fail "$CURRENT: stale rule kept"; fi
+fi
+unset AGENTS_STUB RULES_STUB
+
 # --- --secrets guardrails (openspec/changes/share-host-user-secrets) ---
 SECRET_RULE='Read(//home/node/.microsoft/usersecrets/**)'
 SECRET_BEGIN='<!-- claude-yolo-secrets:begin -->'
@@ -291,6 +343,105 @@ if run_entrypoint; then
     if grep -qF '# mine' "$LOCAL/CLAUDE.md"; then pass; else fail "$CURRENT: other CLAUDE.md content must stay"; fi
     if jq -e --arg r "$SECRET_RULE" '(.permissions.deny // []) | index($r)' "$LOCAL/settings.json" >/dev/null; then fail "$CURRENT: stale deny rule must be removed"; else pass; fi
     if jq -e '(.permissions.deny // []) | index("Bash(rm -rf *)")' "$LOCAL/settings.json" >/dev/null; then pass; else fail "$CURRENT: unrelated deny rule must stay"; fi
+fi
+
+
+# --- Host hooks (openspec/changes/rewrite-host-hook-paths) ---
+CURRENT="host hook paths"
+new_sandbox hooks
+mkdir -p "$HOST/hooks"
+echo '// hook' > "$HOST/hooks/heal.mjs"
+jq -n '{hooks:{SessionStart:[{hooks:[
+    {type:"command", command:"\"/Users/someone/.claude/hooks/heal.mjs\""},
+    {type:"command", command:"node /home/other/.claude/hooks/heal.mjs"},
+    {type:"command", command:"/Users/someone/project/.claude/hooks/keep.sh"}]}]}}' > "$HOST/settings.json"
+if run_entrypoint; then
+    got="$(jq -r '.hooks.SessionStart[0].hooks[].command' "$LOCAL/settings.json")"
+    want="\"$LOCAL/hooks/heal.mjs\"
+node $LOCAL/hooks/heal.mjs
+/Users/someone/project/.claude/hooks/keep.sh"
+    if [ "$got" = "$want" ]; then pass; else fail "$CURRENT: expected '$want', got '$got'"; fi
+    expect_file_content "$LOCAL/hooks/heal.mjs" '// hook' "host hooks folder must be synced"
+fi
+
+# --- context-mode's brief rewriting (openspec/changes/tighten-agent-delegation) ---
+# write_hooks <file>: a plugin hook file with Agent, Bash and Read entries
+write_hooks() {
+    mkdir -p "$(dirname "$1")"
+    jq -n '{hooks:{PreToolUse:[{matcher:"Agent"},{matcher:"Bash"},{matcher:"Read"}],Stop:[{matcher:""}]}}' > "$1"
+}
+matchers() {
+    jq -r '[.hooks.PreToolUse[].matcher] | join(",")' "$1"
+}
+CACHE_HOOKS=plugins/cache/context-mode/context-mode/1.0.0/hooks/hooks.json
+MARKET_HOOKS=plugins/marketplaces/context-mode/hooks/hooks.json
+OTHER_HOOKS=plugins/cache/other/other/1.0.0/hooks/hooks.json
+
+CURRENT="context-mode Agent hook removed"
+new_sandbox ctxhook
+for f in "$CACHE_HOOKS" "$MARKET_HOOKS" "$OTHER_HOOKS"; do write_hooks "$HOST/$f"; done
+if run_entrypoint; then
+    for f in "$CACHE_HOOKS" "$MARKET_HOOKS"; do
+        got="$(matchers "$LOCAL/$f")"
+        if [ "$got" = "Bash,Read" ]; then pass; else fail "$CURRENT: $f has '$got'"; fi
+        got="$(jq '.hooks.Stop | length' "$LOCAL/$f")"
+        if [ "$got" = 1 ]; then pass; else fail "$CURRENT: $f lost its other hooks"; fi
+        got="$(matchers "$HOST/$f")"
+        if [ "$got" = "Agent,Bash,Read" ]; then pass; else fail "$CURRENT: host $f changed to '$got'"; fi
+    done
+    got="$(matchers "$LOCAL/$OTHER_HOOKS")"
+    if [ "$got" = "Agent,Bash,Read" ]; then pass; else fail "$CURRENT: another plugin's hooks changed to '$got'"; fi
+fi
+
+CURRENT="context-mode not installed"
+new_sandbox ctxnone
+if run_entrypoint; then pass; fi
+
+CURRENT="unreadable context-mode hook file"
+new_sandbox ctxbad
+mkdir -p "$(dirname "$HOST/$CACHE_HOOKS")"
+echo 'not json' > "$HOST/$CACHE_HOOKS"
+write_hooks "$HOST/$MARKET_HOOKS"
+if run_entrypoint; then
+    expect_file_content "$LOCAL/$CACHE_HOOKS" 'not json' "unreadable file must be left as it was"
+    got="$(matchers "$LOCAL/$MARKET_HOOKS")"
+    if [ "$got" = "Bash,Read" ]; then pass; else fail "$CURRENT: readable copy not patched, got '$got'"; fi
+fi
+
+# --- delegation hooks (openspec/changes/enforce-delegation-hooks) ---
+hook_commands() { jq -r --arg e "$1" '[.hooks[$e][]? | .matcher + "|" + (.hooks[]?.command)] | join(";")' "$LOCAL/settings.json" 2>/dev/null; }
+
+CURRENT="delegation hooks registered"
+new_sandbox hooks1
+echo '{"hooks":{"PreToolUse":[{"matcher":"Read","hooks":[{"type":"command","command":"echo mine"}]}]}}' > "$HOST/settings.json"
+if run_entrypoint; then
+    got="$(hook_commands PreToolUse)"
+    case "$got" in *"Agent|"*"delegation-guard.sh agent"*) pass ;; *) fail "$CURRENT: agent hook missing: $got" ;; esac
+    case "$got" in *"Bash|"*"delegation-guard.sh bash"*) pass ;; *) fail "$CURRENT: bash hook missing: $got" ;; esac
+    case "$got" in *"Read|echo mine"*) pass ;; *) fail "$CURRENT: host hook lost: $got" ;; esac
+    got="$(hook_commands PostToolUse)"
+    case "$got" in *"delegation-guard.sh context"*) pass ;; *) fail "$CURRENT: context hook missing: $got" ;; esac
+    run_entrypoint
+    n="$(jq '[.hooks[][]?.hooks[]?.command | select(contains("delegation-guard.sh"))] | length' "$LOCAL/settings.json")"
+    if [ "$n" = "3" ]; then pass; else fail "$CURRENT: expected 3 registrations after two runs, got $n"; fi
+fi
+
+CURRENT="delegation hooks with no host settings"
+new_sandbox hooks2
+if run_entrypoint; then
+    n="$(jq '[.hooks[][]?.hooks[]?.command | select(contains("delegation-guard.sh"))] | length' "$LOCAL/settings.json")"
+    if [ "$n" = "3" ]; then pass; else fail "$CURRENT: expected 3 registrations, got $n"; fi
+fi
+
+CURRENT="a hook grouped with the guard is kept"
+new_sandbox hooks3
+echo '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"sh /old/delegation-guard.sh bash"},{"type":"command","command":"echo grouped"}]}]}}' > "$HOST/settings.json"
+if run_entrypoint; then
+    got="$(hook_commands PreToolUse)"
+    case "$got" in *"Bash|echo grouped"*) pass ;; *) fail "$CURRENT: grouped hook lost: $got" ;; esac
+    case "$got" in *"/old/delegation-guard.sh"*) fail "$CURRENT: old guard kept: $got" ;; *) pass ;; esac
+    n="$(jq '[.hooks.PreToolUse[] | select(.hooks | length == 0)] | length' "$LOCAL/settings.json")"
+    if [ "$n" = "0" ]; then pass; else fail "$CURRENT: $n empty matcher entries left"; fi
 fi
 
 echo "$PASS_COUNT passed, $FAIL_COUNT failed"

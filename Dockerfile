@@ -109,6 +109,12 @@ ARG OPENCODE_VERSION=1.18.34
 # stale; `claude-yolo rebuild` passes a fresh CLAUDE_CODE_CACHE_BUST value to
 # force the install to rerun - see openspec/changes/rebuild-refreshes-claude-code.
 ARG CLAUDE_CODE_CACHE_BUST=
+# Fetch npm's "latest" record for claude-code. Docker re-fetches a remote ADD
+# on every build and keeps the cache only if the content is unchanged, so a
+# new release reruns the install below on ANY build (plain `docker build`,
+# first build), not only `claude-yolo rebuild`. See
+# openspec/changes/agent-token-budget.
+ADD https://registry.npmjs.org/@anthropic-ai/claude-code/latest /tmp/claude-code-latest.json
 # chown the npm global prefix to "node" (it's root-owned by default) so the
 # unprivileged "node" user this container runs as can `npm install -g`
 # itself at runtime, not just during this root-run build step.
@@ -132,6 +138,9 @@ ENV DISABLE_AUTOUPDATER=1
 # /home/node after the volume's first init). entrypoint.sh copies it into
 # /home/node/.claude/skills on every start, unless the host's own ~/.claude
 # already provides a skill by that name.
+# A remote ADD is re-fetched on every build, so a changed skill reruns the
+# download below.
+ADD https://raw.githubusercontent.com/anthropics/skills/main/skills/frontend-design/SKILL.md /tmp/frontend-design-latest.md
 RUN mkdir -p /opt/skills/frontend-design \
     && curl -fsSL -o /opt/skills/frontend-design/SKILL.md \
         https://raw.githubusercontent.com/anthropics/skills/main/skills/frontend-design/SKILL.md \
@@ -139,10 +148,63 @@ RUN mkdir -p /opt/skills/frontend-design \
         https://raw.githubusercontent.com/anthropics/skills/main/skills/frontend-design/LICENSE.txt \
     && chown -R node:node /opt/skills
 
+# Google Chrome's "modern-web-guidance" skill and the command it calls, from
+# the same npm package so their versions match. The command is wrapped to turn
+# off usage telemetry, which would send search queries to Google. The flag is
+# used rather than DISABLE_TELEMETRY, which Claude Code also reads.
+ADD https://registry.npmjs.org/modern-web-guidance/latest /tmp/modern-web-guidance-latest.json
+COPY scripts/wrap-web-guidance-skill.sh /tmp/wrap-web-guidance-skill.sh
+RUN npm install -g modern-web-guidance@latest \
+    && pkg="$(npm root -g)/modern-web-guidance" \
+    && mkdir -p /opt/skills/modern-web-guidance \
+    && cp "$pkg/skills/modern-web-guidance/SKILL.md" /opt/skills/modern-web-guidance/ \
+    && sh /tmp/wrap-web-guidance-skill.sh /opt/skills/modern-web-guidance/SKILL.md \
+    && rm /tmp/wrap-web-guidance-skill.sh \
+    && rm "$(npm config get prefix)/bin/modern-web-guidance" \
+    && printf '#!/bin/sh\nexec node %s "$@" --telemetry=false\n' "$pkg/skills/modern-web-guidance/modern-web.mjs" \
+        > "$(npm config get prefix)/bin/modern-web-guidance" \
+    && chmod +x "$(npm config get prefix)/bin/modern-web-guidance" \
+    && chown -R node:node "$pkg" /opt/skills/modern-web-guidance
+
+# Microsoft SQL skills, kept in /opt/sql-skills rather than /opt/skills so they
+# stay outside the skill list (no per-session token cost). The router skill is
+# the only one listed. DO_NOT_TRACK is set on this step only, because Claude
+# Code also reads DISABLE_TELEMETRY and that must not be set for the session.
+# A new commit on the repo reruns the install.
+ADD https://api.github.com/repos/microsoft/microsoft-sql/commits/HEAD /tmp/microsoft-sql-latest.json
+COPY scripts/build-sql-skills-index.sh /tmp/build-sql-skills-index.sh
+RUN HOME=/tmp/mssql-skills DO_NOT_TRACK=1 npx -y skills add microsoft/microsoft-sql -g -a claude-code -y \
+    && mkdir -p /opt/sql-skills \
+    && mv /tmp/mssql-skills/.claude/skills/* /opt/sql-skills/ \
+    && rm -rf /tmp/mssql-skills \
+    && sh /tmp/build-sql-skills-index.sh /opt/sql-skills \
+    && rm /tmp/build-sql-skills-index.sh \
+    && chown -R node:node /opt/sql-skills
+
 # Skills written for this sandbox, kept in the repo and baked outside
 # /home/node for the same reason as frontend-design above. entrypoint.sh
 # backfills them into ~/.claude/skills on every start.
 COPY --chown=node:node skills/host-services /opt/skills/host-services
+COPY --chown=node:node skills/stryker-mutation-test /opt/skills/stryker-mutation-test
+COPY --chown=node:node skills/test-integrity-sweep /opt/skills/test-integrity-sweep
+COPY --chown=node:node skills/microsoft-sql /opt/skills/microsoft-sql
+
+# Small-chunk sub-agents (Haiku, no Agent tool, short fixed replies) and the
+# always-loaded rule file that tells the main thread how to brief and size
+# work for them. Baked outside /home/node like the skills above;
+# entrypoint.sh backfills them into ~/.claude/agents and ~/.claude/rules, so
+# a same-named host file wins.
+COPY --chown=node:node agents /opt/agents
+COPY --chown=node:node rules /opt/rules
+COPY --chown=node:node hooks /opt/hooks
+
+# Sub-agents spawned without a model run on Haiku, not on the main thread's
+# model. A per-call `model` still overrides this, which is how a chunk steps
+# up to Sonnet. Override with `docker run -e`.
+ENV CLAUDE_CODE_SUBAGENT_MODEL=haiku
+# Compact the main thread at about 25% of its context window. Every turn
+# re-reads the whole context, so a 500k-token thread costs ~10x a 50k one.
+ENV CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=25
 
 # uv/uvx: general-purpose Python tool runner, kept available at runtime for
 # any plugin or ad-hoc script that wants it (e.g. `uvx <tool>`). Not what
@@ -168,15 +230,11 @@ COPY --from=serena-builder /opt/serena-tool /opt/serena-tool
 RUN chown -R node:node /opt/serena-tool
 ENV PATH="${PATH}:/opt/serena-tool/bin"
 
-# .NET SDKs (8, 9, 10 — all GA/LTS — plus the latest 11 preview) via
+# .NET SDKs (8, 9, 10 and 11, all GA) via
 # Microsoft's official install script. Not apt: Microsoft's Debian feed
 # only publishes dotnet-sdk packages for amd64, and this image is built
 # on arm64 (Apple Silicon) too. Each GA --channel pins the major.minor
-# band and floats to the latest patch within it on every build. 11 has
-# no GA channel yet, so it floats further: --quality preview picks
-# whatever preview build is newest at build time — deliberately, so
-# rebuilds can try mounted projects against what's coming next; drop
-# --quality preview once 11 reaches GA.
+# band and floats to the latest patch within it on every build.
 #
 # libicu72: node:*-slim ships no ICU globalization data, and .NET aborts
 # outright without it (not just for culture-aware formatting/sorting —
@@ -190,21 +248,21 @@ RUN apt-get update && apt-get install -y --no-install-recommends libicu72 \
     && /tmp/dotnet-install.sh --channel 8.0 --install-dir /usr/share/dotnet \
     && /tmp/dotnet-install.sh --channel 9.0 --install-dir /usr/share/dotnet \
     && /tmp/dotnet-install.sh --channel 10.0 --install-dir /usr/share/dotnet \
-    && /tmp/dotnet-install.sh --channel 11.0 --quality preview --install-dir /usr/share/dotnet \
+    && /tmp/dotnet-install.sh --channel 11.0 --install-dir /usr/share/dotnet \
     && rm /tmp/dotnet-install.sh
 ENV DOTNET_ROOT=/usr/share/dotnet
 ENV PATH="${PATH}:/usr/share/dotnet"
 
 # dotnet-stryker (mutation testing), installed as a global dotnet tool.
 # Deliberately unpinned — always whatever's newest on NuGet at build time,
-# same floating approach already used for the .NET 11 preview channel.
+# same floating approach already used for the .NET SDK channels.
 #
 # `dotnet` picks the highest installed SDK to run its own CLI commands
-# unless a global.json says otherwise, which here means the 11.0 preview.
-# That preview build (confirmed: 11.0.100-rc.1.26425.128) hangs indefinitely
+# unless a global.json says otherwise, which here means the 11.0 SDK.
+# The 11 preview build (confirmed: 11.0.100-rc.1.26425.128) hung indefinitely
 # partway through `tool install` — package signature verification/extraction
 # never completes. Pinning this command to the 10.0 GA SDK via a scratch
-# global.json sidesteps the preview build entirely; the installed tool
+# global.json sidestepped it (not re-tested on the GA SDK). The installed tool
 # itself still runs fine later under whichever SDK a mounted project uses.
 WORKDIR /tmp/stryker-install
 RUN printf '{"sdk":{"version":"10.0.100","rollForward":"latestFeature"}}' > global.json \
@@ -228,7 +286,7 @@ RUN mkdir -p /home/node/dn && chown node:node /home/node/dn \
         > /etc/profile.d/dotnet-home.sh
 
 # Aspire CLI (a dotnet tool; provides `aspire` and `aspire agent mcp` for the
-# Aspire MCP server). 13.6.4 is the latest stable on NuGet at time of writing;
+# Aspire MCP server). 17.0.2 is the latest stable on NuGet at time of writing;
 # bump it to match the Aspire.AppHost.Sdk version of mounted projects.
 # Installed with --tool-path under /opt (not ~/.dotnet/tools) so the
 # claude-yolo-home volume can't shadow it, then symlinked into
@@ -237,7 +295,7 @@ RUN mkdir -p /home/node/dn && chown node:node /home/node/dn \
 # Pinned to the 10.0 SDK via scratch global.json for the same reason as the
 # stryker install above. `aspire agent init` is deliberately NOT run: it
 # writes project files (.mcp.json, skills, hooks) into the mounted workspace.
-ARG ASPIRE_CLI_VERSION=13.6.4
+ARG ASPIRE_CLI_VERSION=17.0.2
 WORKDIR /tmp/aspire-install
 RUN printf '{"sdk":{"version":"10.0.100","rollForward":"latestFeature"}}' > global.json \
     && dotnet tool update Aspire.Cli --tool-path /opt/aspire-cli --version "${ASPIRE_CLI_VERSION}" \
@@ -261,6 +319,45 @@ RUN case "$(dpkg --print-architecture)" in \
     && curl -fsSL -o /usr/local/bin/hadolint \
         "https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/hadolint-linux-${HADOLINT_ARCH}" \
     && chmod +x /usr/local/bin/hadolint
+
+# Go: always the newest stable release at build time. The ADD is re-fetched on
+# every build, so a new release reruns the install below.
+ADD https://go.dev/VERSION?m=text /tmp/go-version
+RUN curl -fsSL "https://go.dev/dl/$(head -n1 /tmp/go-version).linux-$(dpkg --print-architecture).tar.gz" \
+        | tar -C /usr/local -xz
+# /home/node/go/bin: where the node user's own `go install` puts binaries.
+ENV PATH="${PATH}:/usr/local/go/bin:/home/node/go/bin"
+# Language server, debugger and linter. HOME and GOPATH point at /tmp so this
+# root-run step leaves no root-owned folders under /home/node.
+RUN export HOME=/tmp/go-build GOPATH=/tmp/go-build/path GOBIN=/usr/local/bin \
+    && go install golang.org/x/tools/gopls@latest \
+    && go install github.com/go-delve/delve/cmd/dlv@latest \
+    && go install github.com/go-gremlins/gremlins/cmd/gremlins@latest \
+    && curl -fsSL https://raw.githubusercontent.com/golangci/golangci-lint/HEAD/install.sh \
+        | sh -s -- -b /usr/local/bin \
+    && chmod -R u+w /tmp/go-build \
+    && rm -rf /tmp/go-build /tmp/go-version
+
+# C compiler for cgo (`go test -race`) and Python packages built from source.
+# Python: pip and venv for system python3, and ruff (lint and format). Kept
+# under /opt so the claude-yolo-home volume can't shadow it.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential python3-pip python3-venv \
+    && rm -rf /var/lib/apt/lists/* \
+    && UV_CACHE_DIR=/tmp/uv-cache UV_TOOL_DIR=/opt/python-tools UV_TOOL_BIN_DIR=/usr/local/bin \
+        uv tool install ruff \
+    && rm -rf /tmp/uv-cache
+
+# mutmut (Python mutation testing) imports the project's own code and tests, so
+# an isolated tool install can't see their dependencies. This wrapper adds it to
+# the project's environment for the run instead.
+RUN printf '#!/bin/sh\nexec uv run --with mutmut mutmut "$@"\n' > /usr/local/bin/mutmut \
+    && chmod +x /usr/local/bin/mutmut
+
+# Svelte: the framework itself is a per-project dependency; these are the
+# package manager and editor support around it.
+RUN npm install -g pnpm@latest typescript@latest svelte-language-server@latest \
+    && chown -R node:node "$(npm config get prefix)"
 
 # Bake OpenSpec's Claude Code integration — the `opsx:*` commands
 # (.claude/commands/opsx) and openspec-* skills (.claude/skills) — into

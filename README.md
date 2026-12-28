@@ -60,7 +60,7 @@ Run `claude-yolo --help` for the full usage at any time.
 | *(none)* | Same as `yolo`. |
 | `yolo [-- args...]` | Build the image if it doesn't exist yet, then run `claude --dangerously-skip-permissions [args...]` inside it. |
 | `run [-- args...]` | Same, but launches plain `claude [args...]` — normal permission prompts apply. Useful when you want the sandbox's tooling/isolation without skipping permissions. |
-| `rebuild` | Force a fresh `docker build`. Doesn't start a container. Always reinstalls the latest Claude Code and pulls the newest base image; earlier layers (apt packages, Serena) stay cached. Run this after editing the `Dockerfile`, or to pick up newer floating package versions (e.g. a .NET SDK patch) — `run`/`yolo` reuse an existing image and never rebuild automatically. |
+| `rebuild` | Force a fresh `docker build`. Doesn't start a container. Always reinstalls the latest Claude Code and pulls the newest base image (any other build also picks up a new Claude Code release, because the Dockerfile checks npm's latest version first); earlier layers (apt packages, Serena) stay cached. Run this after editing the `Dockerfile`, or to pick up newer floating package versions (e.g. a .NET SDK patch) — `run`/`yolo` reuse an existing image and never rebuild automatically. |
 | `nuke` | Removes the built image **and** the `claude-yolo-home` volume (your persisted login), after confirmation. This is the only thing that clears a saved login. |
 
 Arguments meant for `claude` itself (for `run`/`yolo` modes) must come after
@@ -240,8 +240,10 @@ Baked into the image, on top of a pinned version of Claude Code itself:
   for names your host's own `~/.claude` doesn't already provide*. If your
   host has an unrelated `~/.claude` folder that lacks these, you still get
   them; if your host's `~/.claude` has its own version, that wins.
-- **`frontend-design` skill** — same backfill treatment, from
-  `/opt/skills`.
+- **`frontend-design` skill** — from `/opt/skills`; replaces older copies on each
+  start unless your host has a skill of the same name.
+- **`modern-web-guidance` skill and command** — the latest npm release, run
+  with usage telemetry off.
 - **Status line** — `statusline-command.sh`, baked under `/opt/statusline`.
   On every start it is installed into `~/.claude` and `statusLine` is set in
   the container's `settings.json` to run it. Your host's `statusLine` setting
@@ -261,9 +263,17 @@ Baked into the image, on top of a pinned version of Claude Code itself:
   its default `git+` invocation. One consequence: serena's version is pinned
   to whatever was fetched at the last `claude-yolo rebuild`, rather than
   always tracking the latest commit.
-- **.NET SDKs 8, 9, 10, and the latest 11 preview**, plus `dotnet-stryker`
+- **.NET SDKs 8, 9, 10 and 11**, plus `dotnet-stryker`
   (mutation testing) as a global `dotnet` tool — usable by the unprivileged
   `node` user the container runs as.
+- **Go** (latest stable at build time), with `gopls`, `dlv`, `golangci-lint` and `gremlins`
+  (mutation testing).
+- **Python tools** — `pip`, `venv`, `ruff` and `mutmut` (mutation testing), alongside
+  `python3` and `uv`.
+- **`build-essential`** — C compiler and `make`, for `go test -race` and
+  Python packages built from source.
+- **Svelte tools** — `pnpm`, `typescript` and `svelte-language-server` on
+  Node 22. Svelte itself is a dependency of each project.
 - **Hadolint** (Dockerfile linter) on the `PATH`, pinned via
   `HADOLINT_VERSION` in the Dockerfile.
 - **The Aspire CLI** (`aspire`, pinned via `ASPIRE_CLI_VERSION` in the
@@ -276,13 +286,63 @@ Baked into the image, on top of a pinned version of Claude Code itself:
 - **`procps`** — `ps`, `pgrep` and `pkill`, for stopping background processes
   such as test servers.
 - **`host-services` skill** (from `skills/host-services`, baked into
-  `/opt/skills` and copied to `~/.claude/skills` on start unless your host
+  `/opt/skills` and copied to `~/.claude/skills` on every start unless your host
   already has one of that name) — tells the agent to reach services on your
   machine, such as the Cosmos DB and Azurite emulators, as
   `host.docker.internal` rather than `localhost`, and how to probe a host port.
   Your containers must publish their ports.
+- **`stryker-mutation-test` and `test-integrity-sweep` skills** — baked from
+  `skills/`. Like every skill in `/opt/skills`, they replace older copies on each
+  start unless your host has a skill of the same name.
+- **Microsoft SQL skills** — the image bakes the `microsoft/microsoft-sql` skill
+  set (about 115 skills, installed with `npx skills add microsoft/microsoft-sql`)
+  into `/opt/sql-skills`. They are deliberately not in `~/.claude/skills`, so
+  they cost no tokens in a normal session. Only one router skill,
+  `microsoft-sql`, is copied into `~/.claude/skills`. It tells Claude to run
+  `grep -i <keyword> /opt/sql-skills/INDEX.tsv` and then read only the
+  matching `SKILL.md`. A build re-installs the skills when the Microsoft repo
+  has a new commit. The install runs with `DO_NOT_TRACK=1`, so the skills tool
+  sends no usage data.
 - **A writable npm global prefix** — `npm install -g` works at runtime as
   the `node` user, not just during the image build.
+- **Token-saving sub-agents.** Delegating to sub-agents should save tokens,
+  not burn them. Five things do that:
+  - Three agents in `agents/`:
+    - `chunk-builder` builds one behaviour, with the files it needs, using TDD.
+    - `chunk-reviewer` reviews one file or diff and cannot edit anything.
+    - `command-runner` runs a build or test command and returns a few lines
+      instead of the log.
+
+    All three run on Haiku, cannot spawn agents, and reply in at most 5
+    lines or 10 one-line findings.
+  - The rule file `rules/agent-delegation.md` (under 4,000 bytes, loaded in
+    every session). It tells the main thread when to delegate and when to
+    do the work itself, how small a chunk should be, and to brief agents
+    with facts it has extracted, never "read the docs". Models are Haiku by
+    default and Sonnet only to step up, never Opus. It also says when
+    `/clear` is safe.
+  - The hook script `hooks/delegation-guard.sh`, registered on every start
+    in the container's own settings. It denies `general-purpose` agents
+    for building, testing or mutation work, reminds the main thread to use
+    `command-runner` for direct test runs, and warns when the main context
+    passes 120k tokens (again every 40k). Sub-agent calls are not nudged.
+
+  These files are baked into `/opt/agents` and `/opt/rules` and copied to
+  `~/.claude/agents` and `~/.claude/rules` on every start, replacing older
+  copies, so edits take effect after a rebuild. A file of the same name in
+  your host's `~/.claude/agents` or `~/.claude/rules` wins.
+  - context-mode, if you have that plugin, normally adds its own
+    instructions to every sub-agent's brief. The container's copy has that one
+    hook removed on every start; its other hooks, and your host's copy, are
+    left alone.
+  - `CLAUDE_CODE_SUBAGENT_MODEL=haiku`: any sub-agent spawned without a
+    model runs on Haiku. A per-call `model` still overrides it.
+  - `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=25`: the main thread compacts at about
+    a quarter of its context window, so its context doesn't grow to
+    hundreds of thousands of tokens that every turn has to re-read.
+
+  Both are image `ENV` defaults, so `docker run -e` or an `env` entry in
+  your `settings.json` can override them.
 
 ## What this sandbox does *not* protect against
 
